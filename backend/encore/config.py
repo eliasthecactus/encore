@@ -64,7 +64,54 @@ DEFAULTS: dict[str, Any] = {
     "countdown_seconds": 5,
     "ytmusic_language": "en",
     "concurrent_jobs": 1,
+    "room_creation": "open",  # open | password | off: who may create a room (the admin always can)
 }
+
+ROOM_CREATION = ("open", "password", "off")
+
+# Stage settings a room's host or admins can override for their room.
+ROOM_KEYS = ("default_vocals", "default_background", "custom_background", "lyrics_font_scale",
+             "auto_advance", "countdown_seconds", "preload_next")
+
+
+def clean_room_settings(patch: dict[str, Any], current: dict[str, Any]) -> dict[str, Any]:
+    """Apply a patch (None removes an override) to a room's overrides, values checked like update()."""
+    out = {k: v for k, v in current.items() if k in ROOM_KEYS}
+    for key, value in patch.items():
+        if key not in ROOM_KEYS:
+            continue
+        if value is None:
+            out.pop(key, None)
+            continue
+        default = DEFAULTS[key]
+        try:
+            if isinstance(default, bool):
+                value = bool(value)
+            elif isinstance(default, int):
+                value = int(value)
+            elif isinstance(default, float):
+                value = float(value)
+            else:
+                value = str(value)
+        except (TypeError, ValueError):
+            continue
+        if key == "default_vocals":
+            value = min(1.0, max(0.0, value))
+        elif key == "lyrics_font_scale":
+            value = min(2.0, max(0.5, value))
+        elif key == "countdown_seconds":
+            value = min(60, max(0, value))
+        elif key == "default_background" and value not in BACKGROUNDS:
+            continue
+        out[key] = value
+    return out
+
+
+def for_room(overrides: dict[str, Any]) -> dict[str, Any]:
+    """The settings a room's stage uses: global settings with the room's overrides on top."""
+    s = get()
+    s.update({k: v for k, v in overrides.items() if k in ROOM_KEYS})
+    return s
 
 _lock = threading.Lock()
 _settings: dict[str, Any] = {}
@@ -136,6 +183,8 @@ def update(patch: dict[str, Any]) -> dict[str, Any]:
         if _settings.get("default_background") not in BACKGROUNDS:
             _settings["default_background"] = DEFAULTS["default_background"]
         _settings["default_vocals"] = min(1.0, max(0.0, float(_settings["default_vocals"])))
+        if _settings.get("room_creation") not in ROOM_CREATION:
+            _settings["room_creation"] = DEFAULTS["room_creation"]
         _write(_settings)
         return dict(_settings)
 

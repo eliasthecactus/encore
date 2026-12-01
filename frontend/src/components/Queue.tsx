@@ -1,4 +1,5 @@
 import { api, fmtTime, statusLabel, type QueueEntry } from "../api";
+import { errorText, t, tn } from "../i18n";
 import { Icon } from "./Icon";
 
 interface Props {
@@ -15,7 +16,7 @@ export function Queue({ queue, online, onChanged, onStart, onSearch }: Props) {
     const j = i + d;
     if (j < 0 || j >= ids.length) return;
     [ids[i], ids[j]] = [ids[j], ids[i]];
-    await api.reorder(ids);
+    await api.reorder(ids).catch((e) => alert(errorText(e)));
     onChanged();
   };
 
@@ -26,8 +27,8 @@ export function Queue({ queue, online, onChanged, onStart, onSearch }: Props) {
       <div className="page center">
         <div className="empty">
           <Icon name="cloudOff" size={40} />
-          <h2>The queue needs a connection</h2>
-          <p className="muted">The party queue lives on your Encore server. Connect to the same network to see and add singers.</p>
+          <h2>{t("queue.offlineTitle")}</h2>
+          <p className="muted">{t("queue.offlineText")}</p>
         </div>
       </div>
     );
@@ -37,17 +38,17 @@ export function Queue({ queue, online, onChanged, onStart, onSearch }: Props) {
     <div className="page">
       <div className="toolbar">
         <div>
-          <h2>Party queue</h2>
+          <h2>{t("queue.title")}</h2>
           <div className="muted small">
-            {queue.length ? `${queue.length} songs · about ${Math.round(total / 60)} min` : "Nobody is lined up yet"}
+            {queue.length ? tn("queue.summary", queue.length, { min: Math.round(total / 60) }) : t("queue.empty")}
           </div>
         </div>
         <div className="row">
-          <button className="btn" onClick={onSearch}><Icon name="plus" size={16} /> Add song</button>
+          <button className="btn" onClick={onSearch}><Icon name="plus" size={16} /> {t("queue.addSong")}</button>
           {queue.length > 0 && (
             <>
-              <button className="btn primary" onClick={onStart}><Icon name="play" size={16} /> Start</button>
-              <button className="btn ghost" onClick={async () => { if (confirm("Clear the whole queue?")) { await api.clearQueue(); onChanged(); } }}>
+              <button className="btn primary" onClick={onStart}><Icon name="play" size={16} /> {t("queue.start")}</button>
+              <button className="btn ghost" onClick={async () => { if (confirm(t("queue.clearConfirm"))) { await api.clearQueue(); onChanged(); } }}>
                 <Icon name="trash" size={16} />
               </button>
             </>
@@ -60,15 +61,16 @@ export function Queue({ queue, online, onChanged, onStart, onSearch }: Props) {
             <div className="qnum">{i + 1}</div>
             <img src={q.cover} alt="" />
             <div className="grow">
-              <div className="qsinger">{q.singer || "Anyone"}</div>
+              <div className="qsinger">{q.singer || t("queue.anyone")}</div>
               <div className="muted small">
                 {q.title} · {q.artist} {q.duration ? `· ${fmtTime(q.duration)}` : ""}
+                {q.guest && q.guest !== q.singer ? ` · ${t("queue.addedBy", { name: q.guest })}` : ""}
               </div>
               {q.status !== "ready" && <div className={`pill ${q.status}`}>{statusLabel(q)}</div>}
             </div>
-            <button className="icon-btn small" onClick={() => move(i, -1)} disabled={i === 0} aria-label="Move up"><Icon name="up" size={16} /></button>
-            <button className="icon-btn small" onClick={() => move(i, 1)} disabled={i === queue.length - 1} aria-label="Move down"><Icon name="down" size={16} /></button>
-            <button className="icon-btn small" onClick={async () => { await api.dequeue(q.id); onChanged(); }} aria-label="Remove"><Icon name="x" size={16} /></button>
+            <button className="icon-btn small" onClick={() => move(i, -1)} disabled={i === 0} aria-label={t("queue.up")}><Icon name="up" size={16} /></button>
+            <button className="icon-btn small" onClick={() => move(i, 1)} disabled={i === queue.length - 1} aria-label={t("queue.down")}><Icon name="down" size={16} /></button>
+            <button className="icon-btn small" onClick={async () => { await api.dequeue(q.id); onChanged(); }} aria-label={t("common.remove")}><Icon name="x" size={16} /></button>
           </div>
         ))}
       </div>

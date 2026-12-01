@@ -8,8 +8,9 @@ Self-hosted karaoke for any song. Search YouTube Music, and Encore downloads the
 - **Phone friendly, installable, offline**: on phones the app gets a bottom tab bar and touch-sized controls. Install it to the home screen or start menu (Edge, Chrome, Android, iOS Safari). Save songs on a device and they play without a connection to Encore, with lyrics and word timing. Needs https, see [Install as an app](#install-as-an-app).
 - **Word timing**: LRC files only time whole lines, often for a slightly different release. Encore aligns every word on the separated vocal track (torchaudio's MMS_FA model, CPU is fine, about 20 to 60 s per song), so the fill follows the singer and rests in pauses. Lines it is unsure about keep the LRC time, and plain lyrics without timestamps get synced the same way. Latin-script lyrics only for now.
 - **Backgrounds**: aurora (colours taken from the cover), audio visualizer, cover art, the official music video (muted, synced), or your own uploaded image or video.
-- **Party queue**: phones on the same network open the same page, search, and line up with their name. The TV shows who's next and counts down.
-- **Party mode**: start a party on the big screen and friends join from their phones at `/join` with a 6 digit code (or the QR code). Guests add songs; party admins also control the stage: play, pause, skip, jump, vocals, volume and background. See [Party mode](#party-mode).
+- **Rooms**: start a room on the big screen and friends join from their phones with a 6 digit code, typed or scanned with the camera. Every room has its own queue, people and stage settings; the library is shared. Room admins also control the stage from their phones: play, pause, skip, jump, vocals, volume and background. See [Rooms](#rooms).
+- **Admin**: one admin password opens `/admin`, with all rooms, the library (lyrics, processing, deleting) and the settings. See [Admin](#admin).
+- **Five languages**: everyone sees Encore in their browser's language: German, French, Italian, Spanish, and English for all others.
 - **Everything stays local**: processed songs live in a mounted folder, settings in `config.json`, data in SQLite. A song is prepared once and starts instantly after that.
 
 ## Run it
@@ -67,7 +68,7 @@ Open http://localhost:8080 on the machine connected to the TV, and the same addr
 
 | Mount      | Contents |
 |------------|----------|
-| `/config`  | `config.json` (settings), `encore.db` (SQLite), `models/` (Demucs weights about 80 MB and the word-timing model about 1.2 GB, both downloaded on first use), `backgrounds/` (your uploads), `cache/`, optional `cookies.txt` |
+| `/config`  | `config.json` (settings), `admin.json` (admin password hash, room password hash), `encore.db` (SQLite: library, rooms, queues), `models/` (Demucs weights about 80 MB and the word-timing model about 1.2 GB, both downloaded on first use), `backgrounds/` (your uploads), `cache/`, optional `cookies.txt` |
 | `/library` | one folder per song: `instrumental.m4a`, `vocals.m4a` (or `.mp3`), `source.*`, `cover.jpg`, `video.mp4` |
 
 ### Environment
@@ -76,6 +77,8 @@ Open http://localhost:8080 on the machine connected to the TV, and the same addr
 |---|---|---|
 | `PUID` / `PGID` | `1000` | user the app runs as, owns the mounted folders |
 | `PORT` | `8080` | |
+| `ENCORE_ADMIN_PASSWORD` | | admin password for `/admin`. Without it, the first visit asks for one (stored as a hash in `/config/admin.json`) |
+| `ENCORE_ROOM_CREATION` | `open` | who may start a room: `open` (everyone), `password` (needs the room password set in `/admin`) or `off` (only the admin) |
 | `ENCORE_UPDATE_YTDLP` | `true` | update yt-dlp on every container start (YouTube changes often), skipped automatically without internet |
 | `ENCORE_MODEL` | `htdemucs` | `htdemucs`, `htdemucs_ft` (about 4x slower, cleaner) or `mdx_extra` |
 | `ENCORE_DEVICE` | `auto` | `auto`, `cpu`, `cuda` |
@@ -86,7 +89,24 @@ Open http://localhost:8080 on the machine connected to the TV, and the same addr
 | `ENCORE_MONO_VOCALS` | `true` | store the vocal stem in mono (half the size and phone memory) |
 | `ENCORE_PRELOAD_NEXT` | `true` | download the next queued song while the current one plays |
 
-Every key in `config.json` can be overridden the same way (`ENCORE_<KEY>`), and everything is editable in the Settings page.
+Every key in `config.json` can be overridden the same way (`ENCORE_<KEY>`), and everything is editable in `/admin` under Settings.
+
+### Admin
+
+The first visit to Encore asks for an admin password (at least 8 characters), unless `ENCORE_ADMIN_PASSWORD` is set. The password opens `https://<your-encore>/admin`:
+
+- **Rooms**: every room with its people, queue and what is playing. Rename it, give it a new code, change roles, remove people, remove songs from its queue, end it, or make your browser its stage ("Become the stage", for when the old screen lost its session).
+- **Library**: lyrics, word timing, processing again with another model, deleting songs, and adding new ones. Rooms can only add songs and sing.
+- **Settings**: who may start rooms (everyone, only with a room password, nobody), the stage defaults every room starts with, backgrounds, and processing.
+- **System**: versions, storage, changing the admin password.
+
+Forgot the password? Reset it, and the next visit to Encore asks for a new one (everyone signed in to `/admin` is signed out, rooms keep running):
+
+```bash
+docker exec encore python -m encore.admin reset
+```
+
+(`docker compose exec encore python -m encore.admin reset` with Compose. If `ENCORE_ADMIN_PASSWORD` is set, that password still applies: change or remove the variable instead.)
 
 ### Offline
 
@@ -109,15 +129,23 @@ Then:
 
 **Offline**: the app itself and the last known library open without a connection. Songs you save with "Save on this device" (song menu in the library) play fully offline, stems, cover, lyrics and word timing included, about 15 MB per song. Search, the queue and settings need the connection to Encore. Settings > This device shows what is stored and removes it.
 
-### Party mode
+### Rooms
 
-On the screen that plays the music, open **Party** and start a party. It shows a QR code, the join address (`https://<your-encore>/join`) and a code like `482 913`. Guests enter the code and their name. Everyone gets the queue (they can remove the songs they added) and an "Add song" list with the library and YouTube Music search. There are two roles: **admins** also get the remote for the stage (play, pause, skip, jump, vocals, volume, background), **members** only add songs and see what is playing. The first guest of a party is admin, everyone after joins as member; the host changes roles on the Party page. The host sees who joined and can remove guests, make a new code (earlier codes stop working, guests who joined stay) or end the party. A party lives in memory: restarting Encore ends it.
+The start page offers two things: **Start a room** turns this screen into a stage (it plays the music and shows the lyrics), **Join a room** takes the code of a room, typed or scanned with the phone's camera (the camera needs https).
 
-Wrong codes are rate limited: 5 per 5 minutes per client address and 30 per 10 minutes across all clients (the second limit holds even if addresses are faked). That allows about 180 guesses an hour out of 1'000'000 codes; when the global limit is reached, joining pauses until the window frees up, guests who already joined are not affected.
+A room shows a QR code, the join address (`https://<your-encore>/join`) and a code like `482 913` on its Room page and on the idle stage. Everyone in a room shares its queue; the library is shared by all rooms. Roles:
 
-Guest control goes over a WebSocket at `/api/session/ws`, so a reverse proxy must pass WebSockets through (Caddy and Traefik do by default, in Nginx Proxy Manager switch on "Websockets Support"). For the per address limit the proxy should send `X-Forwarded-For`.
+- **Host**: the screen that started the room. Everything an admin can do, plus renaming the room, a new code (earlier codes stop working, people who joined stay), the room's stage settings (vocal level at the start, background, lyrics size, auto-advance, countdown; everything else follows the admin's defaults) and ending the room.
+- **Admin**: the remote for the stage (play, pause, skip, jump, vocals, volume, background), manages the queue (reorder, remove any song) and the people (roles, removing someone). The first person to join is admin.
+- **Member**: adds songs (from the library or YouTube Music) and removes their own. Everyone after the first joins as member.
 
-Note that the code only protects the party. The rest of Encore (library, settings, the regular queue) has no login, so anyone who can reach the server can use it. Keep it on your own network or behind a proxy with authentication if it is reachable from the internet.
+Rooms, their queues and members are stored in SQLite and survive a restart. A room nobody uses for 24 hours (no request and no open connection) is removed with its queue. Who may start rooms is set in `/admin` (everyone, only with a room password, or only the admin).
+
+Wrong codes are rate limited: 5 per 5 minutes per client address and 30 per 10 minutes across all clients (the second limit holds even if addresses are faked). That allows about 180 guesses an hour out of 1'000'000 codes; with ten open rooms, guessing one within 6 hours succeeds with a probability of roughly 1 %. When the global limit is reached, joining pauses until the window frees up; people who already joined are not affected.
+
+Room control goes over a WebSocket at `/api/room/ws`, so a reverse proxy must pass WebSockets through (Caddy and Traefik do by default, in Nginx Proxy Manager switch on "Websockets Support"). For the per address limit the proxy should send `X-Forwarded-For`.
+
+What is protected: everything in the API needs a room token or the admin session. The media files (stems, covers, music videos under `/media`) are plain files that anyone who can reach the server and knows a song's YouTube id can download. Keep Encore on your own network or behind a proxy with authentication if it is reachable from the internet.
 
 ### How long does a song take?
 
@@ -164,7 +192,7 @@ cd frontend && npm install && npm run dev
 
 `npm run build` writes the web app into `backend/encore/static`, which the backend serves.
 
-Layout: `backend/encore` (FastAPI app: `main.py` routes, `worker.py` job pipeline, `ytm.py` YouTube Music, `lyrics.py` LRCLIB and LRC parsing, `align.py` word timing on the vocal stem, `party.py` party mode sessions, rate limits and WebSocket, `separate.py` Demucs runner, `db.py` SQLite, `config.py` settings), `frontend/src` (React + Vite: `audio.ts` stem player, `components/Stage.tsx` player, `Lyrics.tsx`, `Background.tsx`, `party.ts` party client, `components/PartyPage.tsx` host view, `guest/GuestApp.tsx` the phone remote at `/join`).
+Layout: `backend/encore` (FastAPI app: `main.py` routes, `worker.py` job pipeline, `ytm.py` YouTube Music, `lyrics.py` LRCLIB and LRC parsing, `align.py` word timing on the vocal stem, `rooms.py` rooms, roles, rate limits, expiry and WebSocket, `auth.py` admin password and sessions, `admin.py` the reset command, `separate.py` Demucs runner, `db.py` SQLite, `config.py` settings), `frontend/src` (React + Vite: `audio.ts` stem player, `components/Stage.tsx` player, `Lyrics.tsx`, `Background.tsx`, `room.ts` room client, `Root.tsx` start page and routing, `components/RoomPage.tsx` host view, `remote/RemoteApp.tsx` the phone remote, `admin/` the `/admin` pages, `i18n.ts` and `locales/` the translations).
 
 Releases: pushing to `main` publishes `ghcr.io/<owner>/encore:edge`, a `v1.2.3` tag publishes `1.2.3`, `1.2` and `latest` ([workflow](.github/workflows/release.yml)).
 

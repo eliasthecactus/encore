@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { api, fmtTime, statusLabel, type SearchResult, type Song } from "../api";
+import { errorText, t } from "../i18n";
 import { Icon } from "./Icon";
 
 interface Props {
   online: boolean;
   songs: Song[];
-  onPlay: (id: string) => void;
+  onPlay?: (id: string) => void;
   onChanged: () => void;
-  askSinger: () => Promise<string | null>;
+  askSinger?: () => Promise<string | null>;
+  /** /admin: only add songs to the library */
+  admin?: boolean;
 }
 
-export function Search({ songs, online, onPlay, onChanged, askSinger }: Props) {
+export function Search({ songs, online, onPlay, onChanged, askSinger, admin }: Props) {
+  const as = admin ? "admin" : "room";
   const [q, setQ] = useState("");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [busy, setBusy] = useState(false);
@@ -31,10 +35,10 @@ export function Search({ songs, online, onPlay, onChanged, askSinger }: Props) {
       setBusy(true);
       setError("");
       try {
-        const r = await api.search(term);
+        const r = await api.search(term, as);
         if (n === seq.current) setResults(r);
       } catch (e) {
-        if (n === seq.current) setError((e as Error).message);
+        if (n === seq.current) setError(errorText(e));
       } finally {
         if (n === seq.current) setBusy(false);
       }
@@ -46,17 +50,17 @@ export function Search({ songs, online, onPlay, onChanged, askSinger }: Props) {
 
   const add = async (r: SearchResult, queue: boolean) => {
     let singer: string | undefined;
-    if (queue) {
+    if (queue && askSinger) {
       const s = await askSinger();
       if (s === null) return;
       singer = s;
     }
     try {
       const { thumb: _thumb, status: _status, ...meta } = r;
-      await api.add({ ...meta, singer });
+      await api.add({ ...meta, singer }, as);
       onChanged();
     } catch (e) {
-      setError((e as Error).message);
+      setError(errorText(e));
     }
   };
 
@@ -65,8 +69,8 @@ export function Search({ songs, online, onPlay, onChanged, askSinger }: Props) {
       <div className="page center">
         <div className="empty">
           <Icon name="cloudOff" size={40} />
-          <h2>Search needs a connection</h2>
-          <p className="muted">Searching and adding songs goes through your Encore server. Songs saved on this device are in the library.</p>
+          <h2>{t("search.offlineTitle")}</h2>
+          <p className="muted">{t("search.offlineText")}</p>
         </div>
       </div>
     );
@@ -80,7 +84,7 @@ export function Search({ songs, online, onPlay, onChanged, askSinger }: Props) {
           ref={input}
           value={q}
           onChange={(e) => setQ(e.target.value)}
-          placeholder="Search songs or paste a YouTube link"
+          placeholder={t("search.placeholder")}
           spellCheck={false}
         />
         {busy && <span className="spinner" />}
@@ -88,8 +92,7 @@ export function Search({ songs, online, onPlay, onChanged, askSinger }: Props) {
       {error && <div className="alert">{error}</div>}
       {!q && (
         <div className="hint">
-          Songs you add get downloaded, split into vocals and instrumental by an AI model (Demucs), and get synced lyrics.
-          After that they stay in your library and start instantly.
+          {t("search.hint")}
         </div>
       )}
       <div className="results">
@@ -111,21 +114,27 @@ export function Search({ songs, online, onPlay, onChanged, askSinger }: Props) {
               </div>
               <div className="result-actions">
                 {lib?.status === "ready" ? (
-                  <button className="btn primary" onClick={() => onPlay(r.id)}>
-                    <Icon name="play" size={16} /> Sing
-                  </button>
+                  onPlay ? (
+                    <button className="btn primary" onClick={() => onPlay(r.id)}>
+                      <Icon name="play" size={16} /> {t("search.sing")}
+                    </button>
+                  ) : (
+                    <span className="pill ready">{t("search.inLibrary")}</span>
+                  )
                 ) : !lib ? (
-                  <button className="btn" onClick={() => add(r, false)} title="Prepare it for the library">
-                    <Icon name="plus" size={16} /> Add
+                  <button className="btn" onClick={() => add(r, false)} title={t("search.addHint")}>
+                    <Icon name="plus" size={16} /> {t("search.add")}
                   </button>
                 ) : lib.status === "error" ? (
                   <button className="btn" onClick={() => add(r, false)}>
-                    <Icon name="refresh" size={16} /> Retry
+                    <Icon name="refresh" size={16} /> {t("common.retry")}
                   </button>
                 ) : null}
-                <button className="btn ghost" onClick={() => add(r, true)} title="Add and put it in the party queue">
-                  <Icon name="queue" size={16} /> Queue
-                </button>
+                {askSinger && (
+                  <button className="btn ghost" onClick={() => add(r, true)} title={t("search.queueHint")}>
+                    <Icon name="queue" size={16} /> {t("search.queue")}
+                  </button>
+                )}
               </div>
             </div>
           );

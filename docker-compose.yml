@@ -8,6 +8,7 @@ services:
       - PUID=1000
       - PGID=1000
       - TZ=Europe/Zurich
+      # - ENCORE_ADMIN_PASSWORD=change-me   # otherwise the first visit asks for one
       # - ENCORE_MODEL=htdemucs_ft      # slower, cleaner separation
       # - ENCORE_UPDATE_YTDLP=false     # skip the yt-dlp update on start
     volumes:

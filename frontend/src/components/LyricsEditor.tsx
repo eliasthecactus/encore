@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, type SongDetail } from "../api";
+import { adminApi, api, type SongDetail } from "../api";
+import { errorText, t } from "../i18n";
 import { Icon } from "./Icon";
 
 export function LyricsEditor({ songId, onClose }: { songId: string; onClose: () => void }) {
@@ -9,7 +10,7 @@ export function LyricsEditor({ songId, onClose }: { songId: string; onClose: () 
   const [msg, setMsg] = useState("");
 
   useEffect(() => {
-    api.song(songId).then((s) => {
+    api.song(songId, "admin").then((s) => {
       setSong(s);
       setText(s.lyrics_raw);
     });
@@ -24,7 +25,7 @@ export function LyricsEditor({ songId, onClose }: { songId: string; onClose: () 
       setText(s.lyrics_raw);
       setMsg(done);
     } catch (e) {
-      setMsg((e as Error).message);
+      setMsg(errorText(e));
     } finally {
       setBusy(false);
     }
@@ -35,32 +36,32 @@ export function LyricsEditor({ songId, onClose }: { songId: string; onClose: () 
       <div className="modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <div>
-            <h3>{song?.title ?? "Lyrics"}</h3>
+            <h3>{song?.title ?? t("library.lyrics")}</h3>
             <div className="muted small">
-              {song ? `${song.lyrics_raw_synced ? "Synced" : "Not synced"} · source: ${song.lyrics_source || "none"} · ${timingLabel(song)}` : "Loading"}
+              {song ? `${song.lyrics_raw_synced ? t("lyrics.synced") : t("lyrics.notSynced")} · ${t("lyrics.source", { source: song.lyrics_source || t("lyrics.sourceNone") })} · ${timingLabel(song)}` : t("common.loading")}
             </div>
           </div>
-          <button className="icon-btn" onClick={onClose} aria-label="Close"><Icon name="x" /></button>
+          <button className="icon-btn" onClick={onClose} aria-label={t("common.close")}><Icon name="x" /></button>
         </div>
         <textarea
           value={text}
           onChange={(e) => setText(e.target.value)}
           spellCheck={false}
-          placeholder={"Paste LRC lyrics, e.g.\n[00:12.40]First line\n[00:15.90]Second line"}
+          placeholder={t("lyrics.placeholder")}
         />
         <div className="muted small">
-          Lines with [mm:ss.xx] timestamps are synced. Plain text scrolls along with the song, unless word timing finds it on the vocal track. Manual lyrics are kept when the song is processed again. Saving times the words again.
+          {t("lyrics.help")}
         </div>
         <div className="row end">
           {msg && <span className="muted small grow">{msg}</span>}
-          <button className="btn" disabled={busy || !song?.lyrics_raw} onClick={() => run(async () => { await api.alignLyrics(songId); return api.song(songId); }, "Word timing queued, takes about a minute")}>
-            <Icon name="refresh" size={16} /> Time words
+          <button className="btn" disabled={busy || !song?.lyrics_raw} onClick={() => run(async () => { await adminApi.alignLyrics(songId); return api.song(songId, "admin"); }, t("lyrics.timingQueued"))}>
+            <Icon name="refresh" size={16} /> {t("lyrics.timeWords")}
           </button>
-          <button className="btn" disabled={busy} onClick={() => run(() => api.refetchLyrics(songId), "Searched again")}>
-            <Icon name="refresh" size={16} /> Search again
+          <button className="btn" disabled={busy} onClick={() => run(() => adminApi.refetchLyrics(songId), t("lyrics.searchedAgain"))}>
+            <Icon name="refresh" size={16} /> {t("lyrics.searchAgain")}
           </button>
-          <button className="btn primary" disabled={busy} onClick={() => run(() => api.setLyrics(songId, text), "Saved")}>
-            <Icon name="check" size={16} /> Save
+          <button className="btn primary" disabled={busy} onClick={() => run(() => adminApi.setLyrics(songId, text), t("common.saved"))}>
+            <Icon name="check" size={16} /> {t("common.save")}
           </button>
         </div>
       </div>
@@ -69,9 +70,9 @@ export function LyricsEditor({ songId, onClose }: { songId: string; onClose: () 
 }
 
 function timingLabel(s: SongDetail): string {
-  if (s.stage === "align" || s.stage === "model") return "word timing running";
-  const t = s.lyrics_timing;
-  if (!t) return "no word timing";
-  if (!t.aligned) return t.offset ? `no word timing, shifted ${t.offset > 0 ? "+" : ""}${t.offset.toFixed(2)} s` : "word timing found no match";
-  return `words timed on ${t.aligned} of ${t.total} lines`;
+  if (s.stage === "align" || s.stage === "model") return t("lyrics.timingRunning");
+  const tm = s.lyrics_timing;
+  if (!tm) return t("lyrics.noTiming");
+  if (!tm.aligned) return tm.offset ? t("lyrics.shifted", { s: `${tm.offset > 0 ? "+" : ""}${tm.offset.toFixed(2)}` }) : t("lyrics.noMatch");
+  return t("lyrics.timedLines", { n: tm.aligned, total: tm.total });
 }

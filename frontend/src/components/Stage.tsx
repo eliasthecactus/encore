@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, fmtTime, type Background as Bg, type BackgroundMode, type QueueEntry, type Settings, type SongDetail } from "../api";
+import { adminApi, api, fmtTime, type Background as Bg, type BackgroundMode, type QueueEntry, type Settings, type SongDetail } from "../api";
+import { errorText, t, type Key } from "../i18n";
 import { prefetchStems, StemPlayer } from "../audio";
 import { DEFAULT_PALETTE, paletteFrom, type RGB } from "../palette";
-import { formatCode, joinUrl, type Command, type StageState } from "../party";
+import { formatCode, joinUrl, type Command, type StageState } from "../room";
 import { Background } from "./Background";
 import { Icon } from "./Icon";
 import { Lyrics } from "./Lyrics";
@@ -23,26 +24,29 @@ interface Props {
   onPlayNext: () => void; // take the next entry off the queue and play it
   onIdle: () => void;
   onChrome: (visible: boolean) => void;
-  /** Party mode: join code to show, state for the guests, commands from them. */
-  partyCode?: string | null;
+  /** The room: join code to show, state for the remotes, commands from them. */
+  roomCode?: string | null;
+  /** Lyrics timing ([ ]) is saved for everyone only when the admin is signed in on this browser. */
+  canSaveTiming?: boolean;
   onPublish?: (s: StageState) => void;
   onRemote?: (fn: ((c: Command & { by: string }) => void) | null) => void;
 }
 
-const REMOTE_NOTE: Record<string, string> = {
-  toggle: "play / pause", play: "play", pause: "pause", next: "next song", restart: "from the start",
-  seek: "jump", skip: "jump", vocals: "vocals", volume: "volume", background: "background",
+const REMOTE_NOTE: Record<string, Key> = {
+  toggle: "remoteNote.toggle", play: "remoteNote.play", pause: "remoteNote.pause", next: "remoteNote.next",
+  restart: "remoteNote.restart", seek: "remoteNote.seek", skip: "remoteNote.seek", vocals: "remoteNote.vocals",
+  volume: "remoteNote.volume", background: "remoteNote.background",
 };
 
-const BG_OPTIONS: { mode: BackgroundMode; icon: string; label: string }[] = [
-  { mode: "aurora", icon: "sparkle", label: "Aurora" },
-  { mode: "visualizer", icon: "wave", label: "Visualizer" },
-  { mode: "cover", icon: "disc", label: "Cover art" },
-  { mode: "video", icon: "video", label: "Music video" },
-  { mode: "custom", icon: "image", label: "Your background" },
+export const BG_OPTIONS: { mode: BackgroundMode; icon: string; label: Key }[] = [
+  { mode: "aurora", icon: "sparkle", label: "bg.aurora" },
+  { mode: "visualizer", icon: "wave", label: "bg.visualizer" },
+  { mode: "cover", icon: "disc", label: "bg.cover" },
+  { mode: "video", icon: "video", label: "bg.video" },
+  { mode: "custom", icon: "image", label: "bg.custom" },
 ];
 
-export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, onIdle, onChrome, partyCode, onPublish, onRemote }: Props) {
+export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, onIdle, onChrome, roomCode, canSaveTiming, onPublish, onRemote }: Props) {
   const [song, setSong] = useState<SongDetail | null>(null);
   const [player, setPlayer] = useState<StemPlayer | null>(null);
   const [loadPct, setLoadPct] = useState(0);
@@ -83,7 +87,7 @@ export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, o
       try {
         const s = await api.song(now.songId);
         if (cancelled) return;
-        if (!s.stems) throw new Error("This song is not processed yet.");
+        if (!s.stems) throw new Error(t("stage.notProcessed"));
         setSong(s);
         setOffset(s.lyrics_offset || 0);
         offsetRef.current = s.lyrics_offset || 0;
@@ -103,7 +107,7 @@ export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, o
         setBlocked(!started);
         void api.played(s.id).catch(() => {});
       } catch (e) {
-        if (!cancelled) setError((e as Error).message);
+        if (!cancelled) setError(errorText(e));
       }
     })();
     return () => {
@@ -202,9 +206,11 @@ export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, o
       offsetRef.current = v;
       setOffset(v);
       window.clearTimeout(saveOffset.current);
-      saveOffset.current = window.setTimeout(() => void api.patch(song.id, { lyrics_offset: v }).catch(() => {}), 600);
+      if (canSaveTiming) {
+        saveOffset.current = window.setTimeout(() => void adminApi.patch(song.id, { lyrics_offset: v }).catch(() => {}), 600);
+      }
     },
-    [song],
+    [song, canSaveTiming],
   );
 
   const fullscreen = () => {
@@ -285,12 +291,12 @@ export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, o
     nextUp: nextUp ? { title: nextUp.title, singer: nextUp.singer } : null,
   });
   useEffect(() => {
-    if (!partyCode || !onPublish) return;
+    if (!onPublish) return;
     const push = () => onPublish(stateFor.current());
     push();
     const id = window.setInterval(push, 1000); // the position, and a resend after reconnects
     return () => window.clearInterval(id);
-  }, [partyCode, onPublish, song, player, playing, blocked, vocals, volume, bg, countdown, nextUp?.id, error, now]);
+  }, [onPublish, song, player, playing, blocked, vocals, volume, bg, countdown, nextUp?.id, error, now]);
 
   const command = useRef<(c: Command & { by: string }) => void>(null!);
   command.current = (c) => {
@@ -336,7 +342,7 @@ export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, o
         if (bgAvailable.includes(c.value)) setBg(c.value);
         break;
     }
-    setRemoteNote(`${c.by}: ${REMOTE_NOTE[c.action] ?? c.action}`);
+    setRemoteNote(`${c.by}: ${REMOTE_NOTE[c.action] ? t(REMOTE_NOTE[c.action]) : c.action}`);
   };
   useEffect(() => {
     if (!onRemote) return;
@@ -349,11 +355,11 @@ export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, o
     return () => window.clearTimeout(id);
   }, [remoteNote]);
 
-  const joinHint = partyCode ? (
+  const joinHint = roomCode ? (
     <div className="join-pill">
       <Icon name="users" size={16} />
       <span>{joinUrl().replace(/^https?:\/\//, "")}</span>
-      <b>{formatCode(partyCode)}</b>
+      <b>{formatCode(roomCode)}</b>
     </div>
   ) : null;
   const note = remoteNote ? <div className="remote-note">{remoteNote}</div> : null;
@@ -365,25 +371,25 @@ export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, o
         <Background mode={bg === "video" ? "aurora" : bg} cover="" video={null} custom={online ? custom : null} player={null} palette={DEFAULT_PALETTE} />
         <div className="stage-empty">
           <div className="hero-word">encore</div>
-          <p>Pick a song from the library or search for one. Phones on the same network can open this page and add songs to the queue.</p>
-          {partyCode && (
+          <p>{t("stage.idleText")}</p>
+          {roomCode && (
             <div className="party-join compact">
-              <QrCode text={`${joinUrl()}#${partyCode}`} size={132} />
+              <QrCode text={`${joinUrl()}#${roomCode}`} size={132} />
               <div className="party-join-text">
-                <div className="muted">Join the party at</div>
+                <div className="muted">{t("stage.joinAt")}</div>
                 <div className="party-url">{joinUrl().replace(/^https?:\/\//, "")}</div>
-                <div className="party-code">{formatCode(partyCode)}</div>
+                <div className="party-code">{formatCode(roomCode)}</div>
               </div>
             </div>
           )}
           {nextUp ? (
             <button className="btn primary big" onClick={onPlayNext}>
-              <Icon name="play" /> Start the queue: {nextUp.title}
+              <Icon name="play" /> {t("stage.startQueue", { title: nextUp.title })}
               {nextUp.singer ? ` (${nextUp.singer})` : ""}
             </button>
           ) : (
             <button className="btn primary big" onClick={onIdle}>
-              <Icon name="search" /> Find a song
+              <Icon name="search" /> {t("stage.findSong")}
             </button>
           )}
         </div>
@@ -414,13 +420,13 @@ export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, o
       {!player && !error && (
         <div className="loading">
           {song && <img src={song.cover} alt="" className="loading-cover" />}
-          <div className="loading-title">{song ? `${song.title}` : "Loading"}</div>
+          <div className="loading-title">{song ? `${song.title}` : t("common.loading")}</div>
           <div className="bar"><span style={{ width: `${Math.round(loadPct * 100)}%` }} /></div>
         </div>
       )}
       {error && (
         <div className="loading">
-          <div className="loading-title">Could not start this song</div>
+          <div className="loading-title">{t("stage.couldNotStart")}</div>
           <p className="muted">{error}</p>
         </div>
       )}
@@ -433,15 +439,15 @@ export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, o
               <div className="np-title">{song.title}</div>
               <div className="np-artist">
                 {song.artist}
-                {now.singer ? <span className="np-singer"> · sung by {now.singer}</span> : null}
+                {now.singer ? <span className="np-singer"> · {t("stage.sungBy", { name: now.singer })}</span> : null}
               </div>
             </div>
           </div>
           <div className="stage-top-right">
             {nextUp && (
               <div className="upnext">
-                <span className="muted">Up next</span>
-                <b>{nextUp.singer || "Someone"}</b>
+                <span className="muted">{t("stage.upNext")}</span>
+                <b>{nextUp.singer || t("stage.someone")}</b>
                 <span>{nextUp.title}</span>
               </div>
             )}
@@ -453,13 +459,13 @@ export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, o
 
       {countdown !== null && nextUp && (
         <div className="countdown">
-          <div className="muted">Next up</div>
-          <div className="cd-singer">{nextUp.singer || "Next singer"}</div>
+          <div className="muted">{t("stage.upNext")}</div>
+          <div className="cd-singer">{nextUp.singer || t("stage.nextSinger")}</div>
           <div className="cd-song">{nextUp.title} · {nextUp.artist}</div>
           <div className="cd-num">{countdown}</div>
           <div className="row">
-            <button className="btn primary" onClick={() => { setCountdown(null); onPlayNext(); }}>Start now</button>
-            <button className="btn" onClick={() => setCountdown(null)}>Wait</button>
+            <button className="btn primary" onClick={() => { setCountdown(null); onPlayNext(); }}>{t("stage.startNow")}</button>
+            <button className="btn" onClick={() => setCountdown(null)}>{t("stage.wait")}</button>
           </div>
         </div>
       )}
@@ -467,8 +473,8 @@ export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, o
       {blocked && player && countdown === null && (
         <button className="tap-to-play" onClick={toggle}>
           <span className="tap-icon"><Icon name="play" size={40} /></span>
-          <span className="tap-title">Tap to {pos > 0.5 ? "continue" : "start"}</span>
-          <span className="muted">The browser holds the sound until you tap.</span>
+          <span className="tap-title">{pos > 0.5 ? t("stage.tapContinue") : t("stage.tapStart")}</span>
+          <span className="muted">{t("stage.tapText")}</span>
         </button>
       )}
 
@@ -495,17 +501,17 @@ export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, o
           </div>
           <div className="controls-row">
             <div className="group">
-              <button className="icon-btn play" onClick={toggle} title="Play / pause (space)">
+              <button className="icon-btn play" onClick={toggle} title={t("stage.playPause")}>
                 <Icon name={playing ? "pause" : "play"} size={26} />
               </button>
-              <button className="icon-btn" onClick={onPlayNext} disabled={!nextUp} title="Next in queue (n)">
+              <button className="icon-btn" onClick={onPlayNext} disabled={!nextUp} title={t("stage.nextInQueue")}>
                 <Icon name="next" />
               </button>
             </div>
 
-            <label className="slider vocals" title="Guide vocals (arrow up/down)">
+            <label className="slider vocals" title={t("stage.guideVocals")}>
               <Icon name={vocals === 0 ? "micOff" : "mic"} />
-              <span className="slider-label">Vocals</span>
+              <span className="slider-label">{t("stage.vocals")}</span>
               <input
                 type="range" min={0} max={1} step={0.01} value={vocals}
                 onChange={(e) => setVocals(Number(e.target.value))}
@@ -514,7 +520,7 @@ export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, o
               <span className="slider-val">{vocPct}%</span>
             </label>
 
-            <label className="slider volume" title="Volume">
+            <label className="slider volume" title={t("stage.volume")}>
               <Icon name="volume" />
               <input
                 type="range" min={0} max={1} step={0.01} value={volume}
@@ -523,7 +529,7 @@ export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, o
               />
             </label>
 
-            <div className="group bgpick" title="Background (b)">
+            <div className="group bgpick" title={t("stage.backgroundKey")}>
               {BG_OPTIONS.map((o) => {
                 const unavailable = !bgAvailable.includes(o.mode);
                 return (
@@ -532,7 +538,7 @@ export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, o
                     className={`icon-btn ${bg === o.mode ? "on" : ""}`}
                     onClick={() => setBg(o.mode)}
                     disabled={unavailable}
-                    title={unavailable ? `${o.label} (not available)` : o.label}
+                    title={unavailable ? t("stage.notAvailable", { name: t(o.label) }) : t(o.label)}
                   >
                     <Icon name={o.icon} size={18} />
                   </button>
@@ -540,14 +546,14 @@ export function Stage({ now, online, settings, queue, backgrounds, onPlayNext, o
               })}
             </div>
 
-            <div className="group offset" title="Lyrics timing ([ and ])">
+            <div className="group offset" title={canSaveTiming ? t("stage.timing") : t("stage.timingLocal")}>
               <button className="icon-btn small" onClick={() => changeOffset(-0.1)}>−</button>
               <span className="offset-val">{offset > 0 ? "+" : ""}{offset.toFixed(1)}s</span>
               <button className="icon-btn small" onClick={() => changeOffset(0.1)}>+</button>
             </div>
 
             {document.fullscreenEnabled && (
-              <button className="icon-btn" onClick={fullscreen} title="Fullscreen (f)">
+              <button className="icon-btn" onClick={fullscreen} title={t("stage.fullscreen")}>
                 <Icon name="fullscreen" />
               </button>
             )}

@@ -552,3 +552,78 @@ p.list-note { display: block; }
 @media (max-width: 720px) {
   .qrow .btn.small-btn { padding: 6px 10px; font-size: 12px; }
 }
+
+/* ---------- text inputs everywhere (rooms, admin) ---------- */
+.page input:not([type]), .page input[type="password"], .guest input[type="password"], .room-body input:not([type]) {
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; outline: none; font-size: 15px; min-width: 0;
+}
+.guest input[type="password"] { padding: 12px 14px; font-size: 16px; width: 100%; }
+.page .searchbar input:not([type]) { background: none; border: 0; border-radius: 0; padding: 0; }
+.col { display: flex; flex-direction: column; gap: 14px; }
+.link-btn { background: none; border: 0; padding: 0 0 0 6px; color: var(--accent); font-size: 12px; font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+.center-note { text-align: center; display: flex; gap: 6px; align-items: center; justify-content: center; }
+code.cmd { display: block; padding: 10px 12px; border-radius: 10px; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; text-align: left; overflow-x: auto; white-space: nowrap; user-select: all; }
+
+/* ---------- start screen ---------- */
+.landing { width: min(860px, 100%); display: flex; flex-direction: column; gap: 22px; }
+.landing-head { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.landing-head .hero-word.small { font-size: 52px; }
+.landing-head p { margin: 0; }
+.landing > .alert { margin: 0; max-width: none; }
+.landing-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+.landing-card { display: flex; flex-direction: column; gap: 14px; padding: 22px; border-radius: 20px; background: var(--panel); border: 1px solid var(--line); }
+.landing-card h2 { display: flex; gap: 10px; align-items: center; font-size: 19px; }
+.landing-card h2 svg { color: var(--accent); }
+.landing-card p { margin: 0; line-height: 1.5; }
+.landing-card .alert { margin: 0; }
+.landing-card .btn.big { justify-content: center; }
+.code-row { display: flex; gap: 8px; }
+.code-row .code-input { flex: 1; min-width: 0; }
+.scan-btn { flex-direction: column; gap: 2px; padding: 6px 14px; font-size: 11px; border-radius: 12px; }
+.landing-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 0 4px; }
+.landing-foot a { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); text-decoration: none; font-size: 14px; }
+.landing-foot a:hover { color: var(--text); }
+@media (max-width: 720px) {
+  .landing-cards { grid-template-columns: 1fr; }
+  .landing-head .hero-word.small { font-size: 44px; }
+}
+
+/* ---------- QR scanner ---------- */
+.scanner { position: fixed; inset: 0; z-index: 80; background: #000; display: flex; flex-direction: column; }
+.scanner video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.scanner-frame { position: absolute; left: 50%; top: 45%; width: min(64vw, 64vh, 300px); aspect-ratio: 1; translate: -50% -50%; border-radius: 26px; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45); outline: 3px solid rgba(255, 255, 255, 0.9); outline-offset: -3px; }
+.scanner-top { position: relative; display: flex; justify-content: space-between; align-items: center; padding: calc(14px + env(safe-area-inset-top)) 16px 14px; font-weight: 700; }
+.scanner-bottom { position: relative; margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 20px 16px calc(24px + env(safe-area-inset-bottom)); text-align: center; }
+.scanner-bottom p { margin: 0; max-width: 340px; line-height: 1.5; color: rgba(255, 255, 255, 0.85); }
+.scanner-bottom .alert { margin: 0; }
+
+/* ---------- rooms ---------- */
+.room-title { display: flex; align-items: center; gap: 8px; }
+.role-tag.host { background: rgba(124, 92, 255, 0.2); color: #cbbcff; }
+.people { display: flex; flex-direction: column; gap: 16px; }
+.party-join.small-join { padding: 16px; gap: 18px; }
+.party-join.small-join .party-code { font-size: 40px; }
+.queue-tools { margin-bottom: 6px; }
+
+/* ---------- admin ---------- */
+.logo-tag { font-size: 12px; font-weight: 700; letter-spacing: 0; padding: 2px 8px; border-radius: 999px; background: rgba(124, 92, 255, 0.25); color: #cbbcff; }
+a.logo { color: inherit; text-decoration: none; }
+.nav-end { margin-left: auto; }
+.nav-end .btn { text-decoration: none; }
+.alert.floating { position: absolute; top: 12px; left: 50%; translate: -50% 0; z-index: 30; cursor: pointer; }
+.btn.back { margin-bottom: 14px; text-decoration: none; }
+.btn.danger-btn { color: var(--err); }
+.room-list { display: flex; flex-direction: column; gap: 12px; }
+.room-card { padding: 0; gap: 0; overflow: hidden; margin: 0; }
+.room-head { display: flex; align-items: center; gap: 14px; width: 100%; padding: 16px 18px; background: none; border: 0; text-align: left; }
+.room-head:hover { background: rgba(255, 255, 255, 0.03); }
+.room-name { font-weight: 700; font-size: 16px; }
+.code-tag { font-weight: 600; font-size: 13px; letter-spacing: 0.06em; font-variant-numeric: tabular-nums; margin-left: 6px; }
+.now-line { display: flex; align-items: center; gap: 6px; margin-top: 4px; color: #ffc2f2; }
+.room-body { display: flex; flex-direction: column; gap: 14px; padding: 0 18px 18px; border-top: 1px solid var(--line); padding-top: 16px; }
+.room-body .section-title { margin: 8px 0 0; }
+@media (max-width: 720px) {
+  .nav-end .btn span { display: none; }
+}
+a.btn { text-decoration: none; color: inherit; }
+.guest-tabs button span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

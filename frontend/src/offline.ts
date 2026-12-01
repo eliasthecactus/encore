@@ -6,7 +6,14 @@
  * their normal URLs, so the stage loads them exactly like online songs.
  */
 import { useSyncExternalStore } from "react";
-import type { SongDetail } from "./api";
+import { session, type SongDetail } from "./api";
+import { t } from "./i18n";
+
+/** Song details need the room token (the stems and covers are plain files). */
+function authed(): RequestInit {
+  const token = session.room()?.token ?? session.admin();
+  return { cache: "no-store", headers: token ? { authorization: `Bearer ${token}` } : {} };
+}
 
 const CACHE = "encore-offline-v1";
 const INDEX = "/__encore/offline-index.json";
@@ -169,7 +176,7 @@ export async function loadSaved(): Promise<void> {
 
 async function download(url: string, onProgress: (got: number, total: number) => void): Promise<Response> {
   const res = await fetch(url, { cache: "no-store" });
-  if (!res.ok || !res.body) throw new Error(`Download failed (${res.status})`);
+  if (!res.ok || !res.body) throw new Error(t("offline.downloadFailed", { status: res.status }));
   const total = Number(res.headers.get("content-length")) || 0;
   const reader = res.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -187,17 +194,17 @@ async function download(url: string, onProgress: (got: number, total: number) =>
 
 /** Stems, cover and song details (with lyrics and word timing) go onto the device. */
 export async function saveSong(id: string): Promise<void> {
-  if (!offlineCapable) throw new Error("Saving songs needs Encore over https (or localhost).");
+  if (!offlineCapable) throw new Error(t("library.offlineNeedsHttps"));
   if (saving.get()[id] !== undefined) return;
   saving.set({ ...saving.get(), [id]: 0 });
   try {
     void navigator.storage?.persist?.(); // ask the browser not to evict saved songs
     const cache = await caches.open(CACHE);
     const detailUrl = `/api/songs/${id}`;
-    const detailRes = await fetch(detailUrl, { cache: "no-store" });
-    if (!detailRes.ok || detailRes.headers.get("x-encore-offline") === "1") throw new Error("Encore is not reachable");
+    const detailRes = await fetch(detailUrl, authed());
+    if (!detailRes.ok || detailRes.headers.get("x-encore-offline") === "1") throw new Error(t("error.unreachable"));
     const detail = (await detailRes.clone().json()) as SongDetail;
-    if (!detail.stems) throw new Error("This song is not ready yet");
+    if (!detail.stems) throw new Error(t("stage.notProcessed"));
     const urls = [detail.stems.instrumental, detail.stems.vocals, detail.cover].filter(Boolean);
     const got = new Map<string, number>();
     const totals = new Map<string, number>();
@@ -262,7 +269,7 @@ export async function refreshSavedDetails(): Promise<void> {
   const index = await readIndex(cache);
   for (const id of Object.keys(index)) {
     try {
-      const res = await fetch(`/api/songs/${id}`, { cache: "no-store" });
+      const res = await fetch(`/api/songs/${id}`, authed());
       if (res.status === 404) {
         await removeSong(id); // deleted on the server
         continue;

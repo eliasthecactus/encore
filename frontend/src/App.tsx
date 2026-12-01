@@ -1,24 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { api, type Background, type ConfigResponse, type QueueEntry, type Song } from "./api";
+import { api, session as sessions, stored, store, type Background, type ConfigResponse, type QueueEntry, type RoomSession, type Song } from "./api";
 import { audioContext } from "./audio";
 import { Icon } from "./components/Icon";
 import { Library } from "./components/Library";
-import { PartyPage } from "./components/PartyPage";
 import { Queue } from "./components/Queue";
+import { RoomPage } from "./components/RoomPage";
+import { RoomSettings } from "./components/RoomSettings";
 import { Search } from "./components/Search";
-import { SettingsPage } from "./components/SettingsPage";
 import { Stage, type NowPlaying } from "./components/Stage";
+import { t, type Key } from "./i18n";
 import { loadSaved, refreshSavedDetails, useOnline, useSaved, watchConnection } from "./offline";
-import { useHostParty } from "./party";
+import { useHostRoom } from "./room";
 
-type View = "stage" | "search" | "library" | "queue" | "party" | "settings";
-const VIEWS: { id: View; label: string; icon: string }[] = [
-  { id: "stage", label: "Stage", icon: "stage" },
-  { id: "search", label: "Search", icon: "search" },
-  { id: "library", label: "Library", icon: "library" },
-  { id: "queue", label: "Queue", icon: "queue" },
-  { id: "party", label: "Party", icon: "users" },
-  { id: "settings", label: "Settings", icon: "settings" },
+type View = "stage" | "search" | "library" | "queue" | "room" | "settings";
+const VIEWS: { id: View; label: Key; icon: string }[] = [
+  { id: "stage", label: "nav.stage", icon: "stage" },
+  { id: "search", label: "nav.search", icon: "search" },
+  { id: "library", label: "nav.library", icon: "library" },
+  { id: "queue", label: "nav.queue", icon: "queue" },
+  { id: "room", label: "nav.room", icon: "users" },
+  { id: "settings", label: "nav.settings", icon: "settings" },
 ];
 
 function viewFromHash(): View {
@@ -26,15 +27,8 @@ function viewFromHash(): View {
   return VIEWS.some((x) => x.id === v) ? v : "library";
 }
 
-function storedSinger(): string {
-  try {
-    return localStorage.getItem("encore.singer") ?? "";
-  } catch {
-    return "";
-  }
-}
-
-export function App() {
+/** The host's screen: the stage plus library, search, the room's queue, people and settings. */
+export function App({ session, onLeave }: { session: RoomSession; onLeave: (reason?: string) => void }) {
   const [view, setView] = useState<View>(viewFromHash);
   const [songs, setSongs] = useState<Song[]>([]);
   const [queue, setQueue] = useState<QueueEntry[]>([]);
@@ -43,7 +37,7 @@ export function App() {
   const [now, setNow] = useState<NowPlaying | null>(null);
   const [chrome, setChrome] = useState(true);
   const [singerAsk, setSingerAsk] = useState<{ resolve: (v: string | null) => void } | null>(null);
-  const [singerName, setSingerName] = useState(storedSinger);
+  const [singerName, setSingerName] = useState(() => stored<string>("encore.singer") ?? "");
   const [bootFailed, setBootFailed] = useState(false);
   const playKey = useRef(0);
   const online = useOnline();
@@ -63,7 +57,15 @@ export function App() {
   const refreshSongs = useCallback(() => api.songs().then(setSongs).catch(() => {}), []);
   const refreshQueue = useCallback(() => api.queue().then(setQueue).catch(() => {}), []);
   const refreshBackgrounds = useCallback(() => api.backgrounds().then(setBackgrounds).catch(() => {}), []);
-  const party = useHostParty(refreshQueue);
+  const loadConfig = useCallback(() => api.roomConfig().then(setConfig), []);
+  const room = useHostRoom(session.token, online, {
+    onQueue: refreshQueue,
+    onSettings: () => {
+      void loadConfig().catch(() => {});
+      void refreshBackgrounds();
+    },
+    onEnded: onLeave,
+  });
   const refresh = useCallback(() => {
     void refreshSongs();
     void refreshQueue();
@@ -71,10 +73,10 @@ export function App() {
 
   const boot = useCallback(() => {
     setBootFailed(false);
-    api.config().then(setConfig).catch(() => setBootFailed(true));
+    loadConfig().catch((e) => (e.status === 401 ? onLeave("unauthorized") : setBootFailed(true)));
     refresh();
     void refreshBackgrounds();
-  }, [refresh, refreshBackgrounds]);
+  }, [refresh, refreshBackgrounds, loadConfig, onLeave]);
 
   useEffect(() => {
     boot();
@@ -129,11 +131,7 @@ export function App() {
   const answerSinger = (v: string | null) => {
     if (v !== null) {
       setSingerName(v);
-      try {
-        localStorage.setItem("encore.singer", v);
-      } catch {
-        /* private mode */
-      }
+      store("encore.singer", v);
     }
     singerAsk?.resolve(v);
     setSingerAsk(null);
@@ -145,8 +143,9 @@ export function App() {
         <div className="hero-word small">encore</div>
         {bootFailed && (
           <div className="boot-msg">
-            <p className="muted">Encore is not reachable. Check that you are on the same network as your Encore server.</p>
-            <button className="btn primary" onClick={boot}><Icon name="refresh" size={16} /> Try again</button>
+            <p className="muted">{t("boot.unreachable")}</p>
+            <button className="btn primary" onClick={boot}><Icon name="refresh" size={16} /> {t("common.retry")}</button>
+            <button className="btn ghost" onClick={() => confirm(t("room.forgetConfirm")) && onLeave()}>{t("room.forget")}</button>
           </div>
         )}
       </div>
@@ -155,13 +154,14 @@ export function App() {
 
   const working = songs.filter((s) => s.status !== "ready" && s.status !== "error").length;
   const onStage = view === "stage";
+  const people = room.info ? room.info.members.filter((m) => m.role !== "host").length : 0;
 
   return (
     <div className={`app ${onStage ? "on-stage" : ""} ${onStage && !chrome ? "nav-hidden" : ""} ${online ? "" : "offline"}`}>
       {!online && !onStage && (
         <div className="offline-bar">
           <Icon name="cloudOff" size={16} />
-          <span>Offline. {Object.keys(saved).length ? "Songs saved on this device still play." : "Save songs for offline use while you are connected."}</span>
+          <span>{Object.keys(saved).length ? t("offline.withSaved") : t("offline.noSaved")}</span>
         </div>
       )}
       <nav className="nav">
@@ -173,10 +173,10 @@ export function App() {
           {VIEWS.map((v) => (
             <button key={v.id} className={`tab ${view === v.id ? "on" : ""}`} onClick={() => go(v.id)}>
               <Icon name={v.icon} size={18} />
-              <span>{v.label}</span>
+              <span>{t(v.label)}</span>
               {v.id === "queue" && queue.length > 0 && <span className="count">{queue.length}</span>}
               {v.id === "library" && working > 0 && <span className="count work">{working}</span>}
-              {v.id === "party" && party.info && (party.info.guests.length ? <span className="count">{party.info.guests.length}</span> : <span className="dot on" title="Party running" />)}
+              {v.id === "room" && people > 0 && <span className="count">{people}</span>}
             </button>
           ))}
         </div>
@@ -194,19 +194,20 @@ export function App() {
             onPlayNext={playNext}
             onIdle={() => go("search")}
             onChrome={setChrome}
-            partyCode={party.info?.code ?? null}
-            onPublish={party.publish}
-            onRemote={party.setHandler}
+            roomCode={room.info?.code ?? null}
+            canSaveTiming={!!sessions.admin()}
+            onPublish={room.publish}
+            onRemote={room.setHandler}
           />
         </div>
         {view === "search" && <Search songs={songs} online={online} onPlay={(id) => play(id)} onChanged={refresh} askSinger={askSinger} />}
         {view === "library" && (
-          <Library songs={songs} online={online} models={config.models} onPlay={(id) => play(id)} onChanged={refresh} askSinger={askSinger} onSearch={() => go("search")} />
+          <Library songs={songs} online={online} onPlay={(id) => play(id)} onChanged={refresh} askSinger={askSinger} onSearch={() => go("search")} />
         )}
         {view === "queue" && <Queue queue={queue} online={online} onChanged={refresh} onStart={playNext} onSearch={() => go("search")} />}
-        {view === "party" && <PartyPage party={party} online={online} />}
+        {view === "room" && <RoomPage room={room} online={online} />}
         {view === "settings" && (
-          <SettingsPage config={config} backgrounds={backgrounds} onSaved={setConfig} onBackgrounds={refreshBackgrounds} />
+          <RoomSettings config={config} backgrounds={backgrounds} onSaved={setConfig} />
         )}
       </main>
 
@@ -220,11 +221,11 @@ export function App() {
               answerSinger(singerName.trim());
             }}
           >
-            <h3>Who is singing?</h3>
-            <input autoFocus value={singerName} onChange={(e) => setSingerName(e.target.value)} placeholder="Name (optional)" />
+            <h3>{t("singer.title")}</h3>
+            <input autoFocus value={singerName} onChange={(e) => setSingerName(e.target.value)} placeholder={t("singer.placeholder")} />
             <div className="row end">
-              <button type="button" className="btn ghost" onClick={() => answerSinger(null)}>Cancel</button>
-              <button type="submit" className="btn primary"><Icon name="queue" size={16} /> Add to queue</button>
+              <button type="button" className="btn ghost" onClick={() => answerSinger(null)}>{t("common.cancel")}</button>
+              <button type="submit" className="btn primary"><Icon name="queue" size={16} /> {t("singer.add")}</button>
             </div>
           </form>
         </div>

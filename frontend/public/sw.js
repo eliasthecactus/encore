@@ -2,14 +2,14 @@
  *
  * Caches
  *   encore-shell-v1    index.html and the hashed /assets/* files of the current build
- *   encore-data-v1     last good API answers and cover art, used when Encore is unreachable
+ *   encore-data-v2     last good API answers and cover art, used when Encore is unreachable
  *   encore-offline-v1  songs the user saved for offline use (written by the page, see src/offline.ts)
  *
  * Answers that come from a cache because the network failed carry "x-encore-offline: 1",
  * so the page can show that it is offline.
  */
 const SHELL = "encore-shell-v1";
-const DATA = "encore-data-v1";
+const DATA = "encore-data-v2"; // v2: rooms (the old answers belong to no room)
 const OFFLINE = "encore-offline-v1";
 const KEEP = [SHELL, DATA, OFFLINE];
 const STATIC = ["/manifest.webmanifest", "/favicon.svg", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/maskable-512.png", "/icons/apple-touch-icon.png"];
@@ -163,7 +163,7 @@ self.addEventListener("fetch", (event) => {
   }
 
   // Data the app needs to start and to show the library: network first, last answer offline.
-  if (/^\/api\/(songs(\/[^/]+)?|config|queue|backgrounds|system)$/.test(path)) {
+  if (/^\/api\/(songs(\/[^/]+)?|room|room\/config|room\/queue|backgrounds)$/.test(path)) {
     event.respondWith(
       (async () => {
         try {

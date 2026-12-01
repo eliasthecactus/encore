@@ -1,3 +1,4 @@
+import { t } from "../i18n";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { LyricLine } from "../api";
 
@@ -120,7 +121,7 @@ export function Lyrics({ lines, synced, time, duration, title, artist, singer, s
   if (!lines.length) {
     return (
       <div className="lyrics" style={style}>
-        <TitleCard title={title} artist={artist} singer={singer} note="No lyrics found for this song. You can paste them in the library." />
+        <TitleCard title={title} artist={artist} singer={singer} note={t("lyrics.noneFound")} />
       </div>
     );
   }
@@ -129,7 +130,7 @@ export function Lyrics({ lines, synced, time, duration, title, artist, singer, s
     return (
       <div className="lyrics unsynced" style={style} ref={viewport}>
         <div className="lyrics-col" ref={column}>
-          <div className="unsynced-note">Lyrics without timing, scrolling along</div>
+          <div className="unsynced-note">{t("lyrics.unsynced")}</div>
           {lines.map((l, i) => (
             <div key={i} className="line plain">{l.text || " "}</div>
           ))}
@@ -177,7 +178,7 @@ export function Lyrics({ lines, synced, time, duration, title, artist, singer, s
 function TitleCard({ title, artist, singer, note }: { title: string; artist: string; singer?: string; note?: string }) {
   return (
     <div className="titlecard">
-      {singer && <div className="tc-singer">Up now: {singer}</div>}
+      {singer && <div className="tc-singer">{t("lyrics.upNow", { name: singer })}</div>}
       <div className="tc-title">{title}</div>
       <div className="tc-artist">{artist}</div>
       {note && <div className="tc-note">{note}</div>}

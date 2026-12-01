@@ -1,155 +1,33 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fmtTime, statusLabel, type BackgroundMode, type SearchResult } from "../api";
+import { api, fmtTime, statusLabel, store, stored, type ApiError, type Member, type QueueEntry, type Role, type RoomInfo, type RoomSession, type SearchResult, type Song } from "../api";
 import { Icon } from "../components/Icon";
-import {
-  formatCode,
-  partyApi,
-  PartySocket,
-  store,
-  stored,
-  type Command,
-  type GuestQueueEntry,
-  type LibrarySong,
-  type PartyRole,
-  type PartyError,
-  type PartyMessage,
-  type StageState,
-} from "../party";
+import { MemberList } from "../components/RoomPage";
+import { QrCode } from "../components/QrCode";
+import { BG_OPTIONS } from "../components/Stage";
+import { errorText, t, type Key } from "../i18n";
+import { formatCode, isAdminRole, isFull, joinUrl, roomApi, RoomSocket, type Command, type RoomMessage, type StageState } from "../room";
 
-const GUEST_KEY = "encore.guest";
+type Tab = "now" | "queue" | "add" | "people";
 
-interface Session {
-  token: string;
-  name: string;
-  role?: PartyRole; // last known, the server sends the current one
-}
-
-const ENDED: Record<string, string> = {
-  ended: "The party has ended.",
-  replaced: "The party has ended.",
-  expired: "The party has ended.",
-  removed: "The host removed you from the party.",
-  "no-party": "The party has ended.",
-  unauthorized: "Your invitation is no longer valid. Join again with the current code.",
+const ERR: Record<string, Key> = {
+  slow_down: "remote.slowDown",
+  admins_only: "error.admins_only",
+  stage_offline: "remote.stageOffline",
 };
 
-export function GuestApp() {
-  const [session, setSession] = useState<Session | null>(() => stored<Session>(GUEST_KEY));
-  const [notice, setNotice] = useState("");
-
-  const leave = useCallback((message = "") => {
-    store(GUEST_KEY, null);
-    setSession(null);
-    setNotice(message);
-  }, []);
-
-  return session ? (
-    <Remote session={session} onLeave={leave} />
-  ) : (
-    <Join
-      notice={notice}
-      onJoined={(s) => {
-        store(GUEST_KEY, s);
-        setNotice("");
-        setSession(s);
-      }}
-    />
-  );
-}
-
-// ---- join ----------------------------------------------------------------------------
-
-function Join({ notice, onJoined }: { notice: string; onJoined: (s: Session) => void }) {
-  const [code, setCode] = useState(() => formatCode(location.hash.replace(/\D/g, "")));
-  const [name, setName] = useState(() => stored<string>("encore.guest-name") ?? "");
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [active, setActive] = useState<boolean | null>(null);
-  const nameInput = useRef<HTMLInputElement>(null);
-  const codeInput = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    partyApi.status().then((s) => setActive(s.active), () => setActive(null));
-    // the code from a scanned QR code should not stay in the address bar
-    if (location.hash) history.replaceState(null, "", location.pathname);
-    (code.replace(/\D/g, "").length === 6 ? nameInput : codeInput).current?.focus();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const digits = code.replace(/\D/g, "");
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (digits.length !== 6 || !name.trim() || busy) return;
-    setBusy(true);
-    setError("");
-    try {
-      const r = await partyApi.join(digits, name.trim());
-      store("encore.guest-name", r.guest.name);
-      onJoined({ token: r.token, name: r.guest.name, role: r.guest.role });
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="guest join-screen">
-      <form className="join-card" onSubmit={submit}>
-        <img src="/favicon.svg" alt="" width={56} height={56} />
-        <div className="hero-word small">encore</div>
-        <p className="muted">Join the karaoke party with the code on the big screen.</p>
-        {notice && <div className="alert">{notice}</div>}
-        {active === false && !notice && <div className="hint">No party is running right now. Ask the host to start one under Party.</div>}
-        <label className="field">
-          <span>Party code</span>
-          <input
-            ref={codeInput}
-            className="code-input"
-            value={code}
-            onChange={(e) => setCode(formatCode(e.target.value))}
-            inputMode="numeric"
-            autoComplete="one-time-code"
-            placeholder="123 456"
-            maxLength={7}
-            aria-label="Party code, 6 digits"
-          />
-        </label>
-        <label className="field">
-          <span>Your name</span>
-          <input ref={nameInput} value={name} onChange={(e) => setName(e.target.value)} maxLength={24} placeholder="So the others know who sings" autoComplete="nickname" />
-        </label>
-        {error && <div className="alert">{error}</div>}
-        <button className="btn primary big" type="submit" disabled={digits.length !== 6 || !name.trim() || busy}>
-          {busy ? <span className="spinner" /> : <Icon name="users" />} Join
-        </button>
-      </form>
-    </div>
-  );
-}
-
-// ---- remote ----------------------------------------------------------------------------
-
-type Tab = "now" | "queue" | "add";
-
-const BG: { mode: BackgroundMode; icon: string; label: string }[] = [
-  { mode: "aurora", icon: "sparkle", label: "Aurora" },
-  { mode: "visualizer", icon: "wave", label: "Visualizer" },
-  { mode: "cover", icon: "disc", label: "Cover" },
-  { mode: "video", icon: "video", label: "Video" },
-  { mode: "custom", icon: "image", label: "Custom" },
-];
-
-function Remote({ session, onLeave }: { session: Session; onLeave: (msg?: string) => void }) {
+/** The phone in a room: remote for admins, queue and "add song" for everyone. */
+export function RemoteApp({ session, onLeave }: { session: RoomSession; onLeave: (reason?: string) => void }) {
   const [tab, setTab] = useState<Tab>("now");
   const [stage, setStage] = useState<Partial<StageState>>({});
   const [stageAt, setStageAt] = useState(0);
   const [hostOnline, setHostOnline] = useState(true);
   const [connected, setConnected] = useState(false);
-  const [role, setRole] = useState<PartyRole>(session.role ?? "member");
-  const [queue, setQueue] = useState<GuestQueueEntry[]>([]);
+  const [role, setRole] = useState<Role>(session.role);
+  const [room, setRoom] = useState<{ id: string; name: string } | RoomInfo | null>(null);
+  const [queue, setQueue] = useState<QueueEntry[]>([]);
   const [toast, setToast] = useState("");
-  const socket = useRef<PartySocket | null>(null);
-  const token = session.token;
+  const socket = useRef<RoomSocket | null>(null);
+  const admin = isAdminRole(role);
 
   const flash = useCallback((msg: string) => setToast(msg), []);
   useEffect(() => {
@@ -158,46 +36,54 @@ function Remote({ session, onLeave }: { session: Session; onLeave: (msg?: string
     return () => window.clearTimeout(id);
   }, [toast]);
 
+  const gone = useCallback((e: unknown) => {
+    if ((e as ApiError).status === 401) onLeave("unauthorized");
+  }, [onLeave]);
+
   const changeRole = useCallback(
-    (r: PartyRole, announce: boolean) => {
+    (r: Role, announce: boolean) => {
       setRole((old) => {
-        if (announce && old !== r) {
-          flash(r === "admin" ? "You are now a party admin: you can control the music" : "You are now a member: you can add songs");
-        }
+        if (announce && old !== r) flash(r === "admin" ? t("remote.nowAdmin") : t("remote.nowMember"));
         return r;
       });
-      store(GUEST_KEY, { ...session, role: r });
+      store("encore.room", { ...session, role: r });
     },
     [session, flash],
   );
 
   const refreshQueue = useCallback(() => {
-    partyApi.queue(token).then(setQueue, (e: PartyError) => e.status === 401 && onLeave(ENDED.unauthorized));
-  }, [token, onLeave]);
+    api.queue().then(setQueue, gone);
+  }, [gone]);
+
+  const loadRoom = useCallback(() => {
+    roomApi.get().then((r) => {
+      setRoom(r.room);
+      setStage(r.state);
+      setStageAt(performance.now());
+      setHostOnline(r.host_online);
+      changeRole(r.member.role, false);
+    }, gone);
+  }, [gone, changeRole]);
 
   useEffect(() => {
-    partyApi.me(token).then(
-      (r) => {
-        setStage(r.state);
-        setStageAt(performance.now());
-        setHostOnline(r.host_online);
-        changeRole(r.guest.role, false);
-      },
-      (e: PartyError) => e.status === 401 && onLeave(ENDED.unauthorized),
-    );
+    loadRoom();
     refreshQueue();
-    const s = new PartySocket(
-      token,
-      (m: PartyMessage) => {
+    const s = new RoomSocket(
+      session.token,
+      (m: RoomMessage) => {
         if (m.type === "state") {
           setStage(m.state ?? {});
           setStageAt(performance.now());
           setHostOnline(!!m.host_online);
-        } else if (m.type === "welcome") changeRole(m.guest.role, false);
-        else if (m.type === "role") changeRole(m.guest.role, true);
+        } else if (m.type === "welcome") changeRole(m.member.role, false);
+        else if (m.type === "role") {
+          changeRole(m.member.role, true);
+          loadRoom();
+        } else if (m.type === "room") loadRoom();
+        else if (m.type === "members") setRoom((r) => (isFull(r) ? { ...r, members: m.members } : r));
         else if (m.type === "queue") refreshQueue();
-        else if (m.type === "error") flash(m.detail);
-        else if (m.type === "ended") onLeave(ENDED[m.reason] ?? ENDED.ended);
+        else if (m.type === "error") flash(ERR[m.code] ? t(ERR[m.code]) : String(m.detail ?? m.code));
+        else if (m.type === "ended") onLeave(m.reason);
       },
       setConnected,
     );
@@ -216,58 +102,69 @@ function Remote({ session, onLeave }: { session: Session; onLeave: (msg?: string
       window.clearInterval(poll);
       s.close();
     };
-  }, [token, refreshQueue, onLeave, flash, changeRole]);
+  }, [session.token, refreshQueue, loadRoom, onLeave, flash, changeRole]);
+
+  useEffect(() => {
+    if (!admin && tab === "people") setTab("now");
+  }, [admin, tab]);
 
   const send = useCallback(
     (c: Command) => {
-      if (!socket.current?.send({ type: "cmd", ...c })) flash("Not connected, trying again…");
+      if (!socket.current?.send({ type: "cmd", ...c })) flash(t("remote.notConnected"));
     },
     [flash],
   );
 
   const leave = async () => {
-    if (!confirm("Leave the party?")) return;
-    await partyApi.leave(token).catch(() => {});
+    if (!confirm(t("remote.leaveConfirm"))) return;
+    await roomApi.leave().catch(() => {});
     onLeave();
   };
 
   const mine = queue.filter((q) => q.mine).length;
+  const roleName = role === "admin" ? t("role.admin") : t("role.member");
 
   return (
     <div className="guest">
       <header className="guest-head">
         <img src="/favicon.svg" alt="" width={28} height={28} />
         <div className="grow">
-          <div className="guest-title">Party</div>
+          <div className="guest-title">{room?.name || t("room.unnamed")}</div>
           <div className="muted small">
             <span className={`dot ${connected && hostOnline ? "on" : ""}`} />{" "}
-            {!connected ? "Connecting…" : hostOnline ? `${session.name} · ${role === "admin" ? "Admin" : "Member"}` : "The big screen is offline"}
+            {!connected ? t("room.connecting") : hostOnline ? `${session.name} · ${roleName}` : t("remote.stageOffline")}
           </div>
         </div>
-        <button className="icon-btn small" onClick={leave} aria-label="Leave the party" title="Leave the party">
+        <button className="icon-btn small" onClick={leave} aria-label={t("remote.leave")} title={t("remote.leave")}>
           <Icon name="logout" size={18} />
         </button>
       </header>
 
       <main className="guest-main">
-        {tab === "now" && <NowPlaying stage={stage} stageAt={stageAt} send={send} queue={queue} onAdd={() => setTab("add")} admin={role === "admin"} />}
-        {tab === "queue" && <GuestQueue queue={queue} token={token} onChanged={refreshQueue} onAdd={() => setTab("add")} flash={flash} />}
-        {tab === "add" && <AddSongs token={token} name={session.name} flash={flash} onAdded={refreshQueue} />}
+        {tab === "now" && <NowPlaying stage={stage} stageAt={stageAt} send={send} queue={queue} onAdd={() => setTab("add")} admin={admin} />}
+        {tab === "queue" && <RemoteQueue queue={queue} admin={admin} onChanged={refreshQueue} onAdd={() => setTab("add")} flash={flash} />}
+        {tab === "add" && <AddSongs name={session.name} flash={flash} onAdded={refreshQueue} />}
+        {tab === "people" && isFull(room) && <People room={room} me={session.memberId} flash={flash} onChanged={loadRoom} />}
       </main>
 
       {toast && <div className="guest-toast" role="status">{toast}</div>}
 
       <nav className="guest-tabs">
         <button className={tab === "now" ? "on" : ""} onClick={() => setTab("now")}>
-          <Icon name="mic" /> <span>{role === "admin" ? "Remote" : "Now"}</span>
+          <Icon name="mic" /> <span>{admin ? t("remote.tabRemote") : t("remote.tabNow")}</span>
         </button>
         <button className={tab === "queue" ? "on" : ""} onClick={() => setTab("queue")}>
-          <Icon name="queue" /> <span>Queue{queue.length ? ` (${queue.length})` : ""}</span>
+          <Icon name="queue" /> <span>{t("remote.tabQueue")}{queue.length ? ` (${queue.length})` : ""}</span>
           {mine > 0 && <span className="count">{mine}</span>}
         </button>
         <button className={tab === "add" ? "on" : ""} onClick={() => setTab("add")}>
-          <Icon name="plus" /> <span>Add song</span>
+          <Icon name="plus" /> <span>{t("remote.tabAdd")}</span>
         </button>
+        {admin && (
+          <button className={tab === "people" ? "on" : ""} onClick={() => setTab("people")}>
+            <Icon name="users" /> <span>{t("room.people")}</span>
+          </button>
+        )}
       </nav>
     </div>
   );
@@ -308,7 +205,7 @@ function NowPlaying({
   stage: Partial<StageState>;
   stageAt: number;
   send: (c: Command) => void;
-  queue: GuestQueueEntry[];
+  queue: QueueEntry[];
   onAdd: () => void;
   admin: boolean;
 }) {
@@ -334,22 +231,22 @@ function NowPlaying({
     return (
       <div className="guest-idle">
         <Icon name="mic" size={40} />
-        <h2>{stage.loading ? "Loading the song…" : "Nothing is playing"}</h2>
+        <h2>{stage.loading ? t("remote.loadingSong") : t("remote.nothingPlaying")}</h2>
         {ready ? (
           <>
-            <p className="muted">Next: {ready.title}{ready.singer ? ` (${ready.singer})` : ""}</p>
+            <p className="muted">{t("remote.next", { title: ready.title })}{ready.singer ? ` (${ready.singer})` : ""}</p>
             {admin ? (
               <button className="btn primary big" onClick={() => send({ action: "play" })}>
-                <Icon name="play" /> Start the queue
+                <Icon name="play" /> {t("remote.startQueue")}
               </button>
             ) : (
-              <p className="muted small">A party admin or the big screen starts it.</p>
+              <p className="muted small">{t("remote.adminStarts")}</p>
             )}
           </>
         ) : (
           <>
-            <p className="muted">Add a song and it starts as soon as it is ready.</p>
-            <button className="btn primary big" onClick={onAdd}><Icon name="plus" /> Add a song</button>
+            <p className="muted">{t("remote.addFirst")}</p>
+            <button className="btn primary big" onClick={onAdd}><Icon name="plus" /> {t("remote.addSong")}</button>
           </>
         )}
       </div>
@@ -368,16 +265,16 @@ function NowPlaying({
         <div className="remote-title">{stage.song.title}</div>
         <div className="muted">
           {stage.song.artist}
-          {stage.singer ? ` · sung by ${stage.singer}` : ""}
+          {stage.singer ? ` · ${t("stage.sungBy", { name: stage.singer })}` : ""}
         </div>
       </div>
 
       {stage.countdown != null && stage.nextUp && (
         <div className="hint">
-          Next up in {stage.countdown}s: <b>{stage.nextUp.singer || "Someone"}</b> with {stage.nextUp.title}
+          {t("remote.nextIn", { n: stage.countdown, name: stage.nextUp.singer || t("stage.someone"), title: stage.nextUp.title })}
         </div>
       )}
-      {stage.blocked && <div className="hint">The big screen needs one tap before the sound can start.</div>}
+      {stage.blocked && <div className="hint">{t("remote.needsTap")}</div>}
 
       {!admin && (
         <>
@@ -390,15 +287,13 @@ function NowPlaying({
           </div>
           {stage.nextUp && (
             <div className="next-card">
-              <span className="muted small">Up next</span>
-              <b>{stage.nextUp.singer || "Someone"}</b>
+              <span className="muted small">{t("stage.upNext")}</span>
+              <b>{stage.nextUp.singer || t("stage.someone")}</b>
               <span className="muted ellipsis">{stage.nextUp.title}</span>
             </div>
           )}
-          <p className="muted small member-note">
-            You can add songs and remove your own. Party admins control the music.
-          </p>
-          <button className="btn primary big" onClick={onAdd}><Icon name="plus" /> Add a song</button>
+          <p className="muted small member-note">{t("remote.memberNote")}</p>
+          <button className="btn primary big" onClick={onAdd}><Icon name="plus" /> {t("remote.addSong")}</button>
         </>
       )}
 
@@ -414,24 +309,24 @@ function NowPlaying({
           }}
           onKeyUp={(e) => send({ action: "seek", value: Number((e.target as HTMLInputElement).value) })}
           style={{ "--v": `${(pos / (duration || 1)) * 100}%` } as React.CSSProperties}
-          aria-label="Position"
+          aria-label={t("remote.position")}
         />
         <span className="time">{fmtTime(duration)}</span>
       </div>
 
       <div className="remote-buttons">
-        <button className="icon-btn" onClick={() => send({ action: "restart" })} aria-label="From the start"><Icon name="restart" /></button>
-        <button className="icon-btn" onClick={() => send({ action: "skip", value: -10 })} aria-label="Back 10 seconds"><Icon name="rewind" /></button>
-        <button className="icon-btn play" onClick={() => send({ action: "toggle" })} aria-label={stage.playing ? "Pause" : "Play"}>
+        <button className="icon-btn" onClick={() => send({ action: "restart" })} aria-label={t("remote.restart")}><Icon name="restart" /></button>
+        <button className="icon-btn" onClick={() => send({ action: "skip", value: -10 })} aria-label={t("remote.back10")}><Icon name="rewind" /></button>
+        <button className="icon-btn play" onClick={() => send({ action: "toggle" })} aria-label={stage.playing ? t("remote.pause") : t("remote.play")}>
           <Icon name={stage.playing ? "pause" : "play"} size={30} />
         </button>
-        <button className="icon-btn" onClick={() => send({ action: "skip", value: 10 })} aria-label="Forward 10 seconds"><Icon name="forward" /></button>
-        <button className="icon-btn" onClick={() => send({ action: "next" })} disabled={!stage.nextUp} aria-label="Next song"><Icon name="next" /></button>
+        <button className="icon-btn" onClick={() => send({ action: "skip", value: 10 })} aria-label={t("remote.forward10")}><Icon name="forward" /></button>
+        <button className="icon-btn" onClick={() => send({ action: "next" })} disabled={!stage.nextUp} aria-label={t("remote.nextSong")}><Icon name="next" /></button>
       </div>
 
       <label className="slider vocals">
         <Icon name={vocals === 0 ? "micOff" : "mic"} />
-        <span className="slider-label">Vocals</span>
+        <span className="slider-label">{t("stage.vocals")}</span>
         <input
           type="range" min={0} max={1} step={0.01} value={vocals}
           onChange={(e) => setVocals(Number(e.target.value))}
@@ -442,7 +337,7 @@ function NowPlaying({
 
       <label className="slider vocals">
         <Icon name="volume" />
-        <span className="slider-label">Volume</span>
+        <span className="slider-label">{t("stage.volume")}</span>
         <input
           type="range" min={0} max={1} step={0.01} value={volume}
           onChange={(e) => setVolume(Number(e.target.value))}
@@ -452,7 +347,7 @@ function NowPlaying({
       </label>
 
       <div className="remote-bg">
-        {BG.map((o) => (
+        {BG_OPTIONS.map((o) => (
           <button
             key={o.mode}
             className={`bg-chip ${stage.bg === o.mode ? "on" : ""}`}
@@ -460,7 +355,7 @@ function NowPlaying({
             onClick={() => send({ action: "background", value: o.mode })}
           >
             <Icon name={o.icon} size={18} />
-            <span>{o.label}</span>
+            <span>{t(o.label)}</span>
           </button>
         ))}
       </div>
@@ -469,48 +364,66 @@ function NowPlaying({
   );
 }
 
-function GuestQueue({
-  queue, token, onChanged, onAdd, flash,
+function RemoteQueue({
+  queue, admin, onChanged, onAdd, flash,
 }: {
-  queue: GuestQueueEntry[];
-  token: string;
+  queue: QueueEntry[];
+  admin: boolean;
   onChanged: () => void;
   onAdd: () => void;
   flash: (m: string) => void;
 }) {
+  const run = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      onChanged();
+    } catch (e) {
+      flash(errorText(e));
+    }
+  };
+  const move = (i: number, d: number) => {
+    const ids = queue.map((q) => q.id);
+    const j = i + d;
+    if (j < 0 || j >= ids.length) return;
+    [ids[i], ids[j]] = [ids[j], ids[i]];
+    void run(() => api.reorder(ids));
+  };
+
   if (!queue.length) {
     return (
       <div className="guest-idle">
         <Icon name="queue" size={40} />
-        <h2>The queue is empty</h2>
-        <button className="btn primary big" onClick={onAdd}><Icon name="plus" /> Add a song</button>
+        <h2>{t("remote.queueEmpty")}</h2>
+        <button className="btn primary big" onClick={onAdd}><Icon name="plus" /> {t("remote.addSong")}</button>
       </div>
     );
   }
   return (
     <div className="queue">
+      {admin && (
+        <div className="row end queue-tools">
+          <button className="btn ghost" onClick={() => confirm(t("queue.clearConfirm")) && run(() => api.clearQueue())}>
+            <Icon name="trash" size={16} /> {t("queue.clear")}
+          </button>
+        </div>
+      )}
       {queue.map((q, i) => (
         <div className={`qrow ${q.mine ? "mine" : ""}`} key={q.id}>
           <div className="qnum">{i + 1}</div>
           <img src={q.cover} alt="" />
           <div className="grow">
-            <div className="qsinger">{q.singer || "Anyone"}{q.mine && <span className="mine-tag">you added</span>}</div>
+            <div className="qsinger">{q.singer || t("queue.anyone")}{q.mine && <span className="mine-tag">{t("remote.youAdded")}</span>}</div>
             <div className="muted small ellipsis">{q.title} · {q.artist}{q.duration ? ` · ${fmtTime(q.duration)}` : ""}</div>
             {q.status !== "ready" && <div className={`pill ${q.status}`}>{statusLabel(q)}</div>}
           </div>
-          {q.mine && (
-            <button
-              className="icon-btn small"
-              aria-label="Remove"
-              onClick={async () => {
-                try {
-                  await partyApi.remove(token, q.id);
-                  onChanged();
-                } catch (e) {
-                  flash((e as Error).message);
-                }
-              }}
-            >
+          {admin && (
+            <>
+              <button className="icon-btn small" onClick={() => move(i, -1)} disabled={i === 0} aria-label={t("queue.up")}><Icon name="up" size={16} /></button>
+              <button className="icon-btn small" onClick={() => move(i, 1)} disabled={i === queue.length - 1} aria-label={t("queue.down")}><Icon name="down" size={16} /></button>
+            </>
+          )}
+          {(q.mine || admin) && (
+            <button className="icon-btn small" aria-label={t("common.remove")} onClick={() => run(() => api.dequeue(q.id))}>
               <Icon name="x" size={16} />
             </button>
           )}
@@ -520,17 +433,49 @@ function GuestQueue({
   );
 }
 
+function People({ room, me, flash, onChanged }: { room: RoomInfo; me: string; flash: (m: string) => void; onChanged: () => void }) {
+  const run = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      onChanged();
+    } catch (e) {
+      flash(errorText(e));
+    }
+  };
+  const url = joinUrl();
+  const sorted: Member[] = [...room.members].sort((a, b) => (a.role === "host" ? -1 : b.role === "host" ? 1 : a.joined_at - b.joined_at));
+  return (
+    <div className="people">
+      <div className="party-join small-join">
+        <QrCode text={`${url}#${room.code}`} size={140} />
+        <div className="party-join-text">
+          <div className="muted small">{t("remote.invite")}</div>
+          <div className="party-code">{formatCode(room.code)}</div>
+          <div className="muted small">{url.replace(/^https?:\/\//, "")}</div>
+        </div>
+      </div>
+      <p className="muted small roles-note">{t("room.rolesNote")}</p>
+      <MemberList
+        members={sorted}
+        me={me}
+        onRole={(id, role) => void run(() => roomApi.setRole(id, role))}
+        onKick={(id) => void run(() => roomApi.kick(id))}
+      />
+    </div>
+  );
+}
+
 type LibSort = "popular" | "new" | "az";
 
 /** Lowercase without accents, so "beyonce" finds "Beyoncé". */
-function fold(t: string): string {
-  return t.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+function fold(text: string): string {
+  return text.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
 }
 
-function AddSongs({ token, name, flash, onAdded }: { token: string; name: string; flash: (m: string) => void; onAdded: () => void }) {
+function AddSongs({ name, flash, onAdded }: { name: string; flash: (m: string) => void; onAdded: () => void }) {
   const [q, setQ] = useState("");
   const [singer, setSinger] = useState(name);
-  const [library, setLibrary] = useState<LibrarySong[] | null>(null);
+  const [library, setLibrary] = useState<Song[] | null>(null);
   const [sort, setSort] = useState<LibSort>(() => stored<LibSort>("encore.guest-sort") ?? "popular");
   const [results, setResults] = useState<SearchResult[]>([]);
   const [busy, setBusy] = useState(false);
@@ -539,8 +484,8 @@ function AddSongs({ token, name, flash, onAdded }: { token: string; name: string
   const seq = useRef(0);
 
   useEffect(() => {
-    partyApi.library(token).then(setLibrary, () => setLibrary([]));
-  }, [token]);
+    api.songs().then((s) => setLibrary(s.filter((x) => x.status === "ready")), () => setLibrary([]));
+  }, []);
 
   useEffect(() => {
     const term = q.trim();
@@ -554,26 +499,26 @@ function AddSongs({ token, name, flash, onAdded }: { token: string; name: string
       setBusy(true);
       setError("");
       try {
-        const r = await partyApi.search(token, term);
+        const r = await api.search(term);
         if (n === seq.current) setResults(r);
       } catch (e) {
-        if (n === seq.current) setError((e as Error).message);
+        if (n === seq.current) setError(errorText(e));
       } finally {
         if (n === seq.current) setBusy(false);
       }
     }, 500);
     return () => window.clearTimeout(id);
-  }, [q, token]);
+  }, [q]);
 
   const add = async (song: { id: string; title: string } & Partial<SearchResult>, ready: boolean) => {
     try {
       const { thumb: _t, status: _s, ...meta } = song as SearchResult;
-      await partyApi.add(token, ready ? { id: song.id } : meta, singer.trim());
+      await api.enqueue(ready ? { id: song.id } : meta, singer.trim());
       setAdded((s) => new Set(s).add(song.id));
-      flash(ready ? `${song.title} is in the queue` : `${song.title} is in the queue and gets prepared now`);
+      flash(ready ? t("remote.added", { title: song.title }) : t("remote.addedPreparing", { title: song.title }));
       onAdded();
     } catch (e) {
-      flash((e as Error).message);
+      flash(errorText(e));
     }
   };
 
@@ -600,30 +545,36 @@ function AddSongs({ token, name, flash, onAdded }: { token: string; name: string
     </button>
   );
 
+  const SORTS: { id: LibSort; label: Key }[] = [
+    { id: "popular", label: "remote.sortPopular" },
+    { id: "new", label: "remote.sortNew" },
+    { id: "az", label: "remote.sortAz" },
+  ];
+
   return (
     <div className="add-songs">
       <div className="searchbar">
         <Icon name="search" />
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Song, artist or YouTube link" spellCheck={false} enterKeyHint="search" />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t("remote.searchPlaceholder")} spellCheck={false} enterKeyHint="search" />
         {busy ? <span className="spinner" /> : q && (
-          <button className="icon-btn small" onClick={() => setQ("")} aria-label="Clear search"><Icon name="x" size={16} /></button>
+          <button className="icon-btn small" onClick={() => setQ("")} aria-label={t("remote.clearSearch")}><Icon name="x" size={16} /></button>
         )}
       </div>
       <label className="singer-chip">
         <Icon name="mic" size={16} />
-        <span>Singer</span>
+        <span>{t("remote.singer")}</span>
         <input value={singer} onChange={(e) => setSinger(e.target.value)} maxLength={24} placeholder={name} />
       </label>
       {error && <div className="alert">{error}</div>}
 
       {(libShown.length > 0 || !term) && (
         <div className="list-head">
-          <h3>In the library <span className="muted">{library ? libShown.length : ""}</span></h3>
+          <h3>{t("remote.inLibrary")} <span className="muted">{library ? libShown.length : ""}</span></h3>
           {!term && (library?.length ?? 0) > 1 && (
-            <div className="seg" role="tablist" aria-label="Sort">
-              {(["popular", "new", "az"] as LibSort[]).map((v) => (
-                <button key={v} className={sort === v ? "on" : ""} onClick={() => pickSort(v)} role="tab" aria-selected={sort === v}>
-                  {v === "popular" ? "Popular" : v === "new" ? "New" : "A–Z"}
+            <div className="seg" role="tablist" aria-label={t("library.sort")}>
+              {SORTS.map((v) => (
+                <button key={v.id} className={sort === v.id ? "on" : ""} onClick={() => pickSort(v.id)} role="tab" aria-selected={sort === v.id}>
+                  {t(v.label)}
                 </button>
               ))}
             </div>
@@ -631,7 +582,7 @@ function AddSongs({ token, name, flash, onAdded }: { token: string; name: string
         </div>
       )}
       {library === null && <div className="list-note"><span className="spinner" /></div>}
-      {library?.length === 0 && !term && <p className="muted small list-note">The library is empty. Search for a song and it gets prepared in a minute or two.</p>}
+      {library?.length === 0 && !term && <p className="muted small list-note">{t("remote.libraryEmpty")}</p>}
       <div className="results">
         {libShown.map((s) => (
           <div className="result" key={s.id}>
@@ -640,15 +591,15 @@ function AddSongs({ token, name, flash, onAdded }: { token: string; name: string
               <div className="result-title">{s.title}</div>
               <div className="muted">{s.artist}{s.duration ? ` · ${fmtTime(s.duration)}` : ""}</div>
             </div>
-            <div className="result-actions">{addButton(s.id, () => add(s, true), `Add ${s.title} to the queue`)}</div>
+            <div className="result-actions">{addButton(s.id, () => add(s, true), t("remote.addToQueue", { title: s.title }))}</div>
           </div>
         ))}
       </div>
 
       {term.length >= 2 && (webShown.length > 0 || busy) && (
         <>
-          <div className="list-head"><h3>From YouTube Music</h3></div>
-          <p className="muted small list-note">New songs take a minute or two to prepare (download and vocal separation).</p>
+          <div className="list-head"><h3>{t("remote.fromYtm")}</h3></div>
+          <p className="muted small list-note">{t("remote.prepareNote")}</p>
           <div className="results">
             {webShown.map((r) => (
               <div className="result" key={r.id}>
@@ -656,15 +607,15 @@ function AddSongs({ token, name, flash, onAdded }: { token: string; name: string
                 <div className="result-text">
                   <div className="result-title">{r.title}</div>
                   <div className="muted">{r.artist}{r.duration ? ` · ${fmtTime(r.duration)}` : ""}</div>
-                  {r.status && r.status !== "ready" && <div className={`pill ${r.status}`}>{r.status === "error" ? "Failed before, adding retries" : "Being prepared"}</div>}
+                  {r.status && r.status !== "ready" && <div className={`pill ${r.status}`}>{r.status === "error" ? t("remote.failedRetry") : t("remote.preparing")}</div>}
                 </div>
-                <div className="result-actions">{addButton(r.id, () => add(r, false), `Add ${r.title} to the queue`)}</div>
+                <div className="result-actions">{addButton(r.id, () => add(r, false), t("remote.addToQueue", { title: r.title }))}</div>
               </div>
             ))}
           </div>
         </>
       )}
-      {term.length >= 2 && !busy && !libShown.length && !webShown.length && !error && <p className="muted list-note">Nothing found.</p>}
+      {term.length >= 2 && !busy && !libShown.length && !webShown.length && !error && <p className="muted list-note">{t("remote.nothingFound")}</p>}
     </div>
   );
 }
