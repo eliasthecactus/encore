@@ -68,6 +68,16 @@ export function Queue({ queue, online, onChanged, onStart, onSearch }: Props) {
               </div>
               {q.status !== "ready" && <div className={`pill ${q.status}`}>{statusLabel(q)}</div>}
             </div>
+            {q.status === "error" && (
+              <button
+                className="icon-btn small"
+                onClick={async () => { await api.retry(q.song_id).catch((e) => alert(errorText(e))); onChanged(); }}
+                aria-label={t("library.retry")}
+                title={t("library.retry")}
+              >
+                <Icon name="refresh" size={16} />
+              </button>
+            )}
             <button className="icon-btn small" onClick={() => move(i, -1)} disabled={i === 0} aria-label={t("queue.up")}><Icon name="up" size={16} /></button>
             <button className="icon-btn small" onClick={() => move(i, 1)} disabled={i === queue.length - 1} aria-label={t("queue.down")}><Icon name="down" size={16} /></button>
             <button className="icon-btn small" onClick={async () => { await api.dequeue(q.id); onChanged(); }} aria-label={t("common.remove")}><Icon name="x" size={16} /></button>

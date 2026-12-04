@@ -333,6 +333,24 @@ async def played(song_id: str, request: Request):
     return {"ok": True}
 
 
+@app.post("/api/songs/{song_id}/retry")
+async def retry_song(song_id: str, request: Request):
+    """Anyone in a room may try a failed song again. It continues where it failed: a source that
+    was downloaded is kept (the admin's "Download again" fetches it anew)."""
+    ctx = member_or_superadmin(request)
+    if ctx and not ctx.is_host and (wait := rooms.manager.retry.take(ctx.member["id"])):
+        raise too_many(wait, "too_many_retries", "Too many retries.")
+    song = _require(song_id)
+    if song["status"] != "error":
+        raise fail(409, "not_failed", "This song did not fail")
+    db.update_song(song_id, status="queued", stage="", progress=0, error="")
+    worker.poke()
+    log.info("song %s queued again after a failure", song_id)
+    for room_id in list(rooms.manager.live):
+        rooms.manager.send(room_id, {"type": "queue"})
+    return _public(db.get_song(song_id) or song)
+
+
 # ---- library management: admin only -------------------------------------------------
 
 def _realign(song_id: str) -> None:

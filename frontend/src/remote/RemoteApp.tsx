@@ -416,6 +416,19 @@ function RemoteQueue({
             <div className="muted small ellipsis">{q.title} · {q.artist}{q.duration ? ` · ${fmtTime(q.duration)}` : ""}</div>
             {q.status !== "ready" && <div className={`pill ${q.status}`}>{statusLabel(q)}</div>}
           </div>
+          {q.status === "error" && (
+            <button
+              className="icon-btn small"
+              aria-label={t("library.retry")}
+              title={t("library.retry")}
+              onClick={() => run(async () => {
+                await api.retry(q.song_id);
+                flash(t("remote.retrying", { title: q.title }));
+              })}
+            >
+              <Icon name="refresh" size={16} />
+            </button>
+          )}
           {admin && (
             <>
               <button className="icon-btn small" onClick={() => move(i, -1)} disabled={i === 0} aria-label={t("queue.up")}><Icon name="up" size={16} /></button>

@@ -273,6 +273,8 @@ export const api = {
   add: (s: Partial<SearchResult> & { url?: string; singer?: string }, as: "room" | "admin" = "room") =>
     req<Song>("POST", "/api/songs", s, as),
   played: (id: string) => req("POST", `/api/songs/${id}/played`),
+  /** A failed song is prepared again; anyone in a room may do this. */
+  retry: (id: string, as: "room" | "admin" = "room") => req<Song>("POST", `/api/songs/${id}/retry`, undefined, as),
   backgrounds: (as: "room" | "admin" = "room") => req<Background[]>("GET", "/api/backgrounds", undefined, as),
   // the room's queue
   queue: () => req<QueueEntry[]>("GET", "/api/room/queue"),

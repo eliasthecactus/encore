@@ -196,6 +196,7 @@ class Manager:
         self.create_ip = RateLimiter(10, 3600)
         self.search = RateLimiter(20, 60)
         self.add = RateLimiter(12, 300)
+        self.retry = RateLimiter(10, 300)
         self.cmd = RateLimiter(40, 10)
 
     # ---- state ----

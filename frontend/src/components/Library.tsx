@@ -111,8 +111,8 @@ export function Library({ songs, online, onPlay, onChanged, askSinger, onSearch,
             <div className={`card ${s.status}`} key={s.id}>
               <button
                 className="card-art"
-                onClick={() => (onPlay ? s.status === "ready" && onPlay(s.id) : setMenu(s.id))}
-                disabled={!!onPlay && s.status !== "ready"}
+                onClick={() => (onPlay && s.status === "ready" ? onPlay(s.id) : setMenu(s.id))}
+                disabled={!!onPlay && s.status !== "ready" && s.status !== "error"}
                 aria-label={onPlay ? t("library.sing", { title: s.title }) : s.title}
               >
                 <img src={s.cover} alt="" loading="lazy" />
@@ -201,6 +201,11 @@ function SongMenu({ song: s, online, manage, isSaved, isSaving, onClose, act, as
             if (singer !== null) await api.enqueue({ id: s.id }, singer);
           })}>
             <Icon name="queue" size={16} /> {t("library.addToQueue")}
+          </button>
+        )}
+        {s.status === "error" && online && (
+          <button onClick={() => act(() => api.retry(s.id, manage ? "admin" : "room"))}>
+            <Icon name="refresh" size={16} /> {t("library.retry")}
           </button>
         )}
         {ready && offlineCapable && !manage && (isSaved ? (

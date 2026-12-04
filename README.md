@@ -139,6 +139,8 @@ A room shows a QR code, the join address (`https://<your-encore>/join`) and a co
 - **Admin**: the remote for the stage (play, pause, skip, jump, vocals, volume, background), manages the queue (reorder, remove any song) and the people (roles, removing someone). The first person to join is admin.
 - **Member**: adds songs (from the library or YouTube Music) and removes their own. Everyone after the first joins as member.
 
+If a song fails to download or process (often YouTube blocking a download for a while), everyone in the room can try it again with the retry button in the queue or the song's menu. It continues where it failed; "Download again" in `/admin` fetches the audio anew.
+
 Rooms, their queues and members are stored in SQLite and survive a restart. A room nobody uses for 24 hours (no request and no open connection) is removed with its queue. Who may start rooms is set in `/admin` (everyone, only with a room password, or only the admin).
 
 Wrong codes are rate limited: 5 per 5 minutes per client address and 30 per 10 minutes across all clients (the second limit holds even if addresses are faked). That allows about 180 guesses an hour out of 1'000'000 codes; with ten open rooms, guessing one within 6 hours succeeds with a probability of roughly 1 %. When the global limit is reached, joining pauses until the window frees up; people who already joined are not affected.
